@@ -18,7 +18,8 @@ export interface ApiDefinitionOptions {
   allowOrigin: string;
 }
 
-const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
+const isObject = (v: unknown): v is Json =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /**
  * Loads the OpenAPI spec and adds what API Gateway needs to import it:
@@ -68,7 +69,8 @@ export function buildApiDefinition(stack: Stack, opts: ApiDefinitionOptions): Js
       );
       if (params.length) op.parameters = params;
       const responses = op.responses as Json;
-      for (const code of Object.keys(responses)) responses[code] = inline('responses', responses[code]);
+      for (const code of Object.keys(responses))
+        responses[code] = inline('responses', responses[code]);
 
       if (params.length || op.requestBody) op['x-amazon-apigateway-request-validator'] = 'all';
       op['x-amazon-apigateway-integration'] = {
