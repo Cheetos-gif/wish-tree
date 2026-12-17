@@ -1,0 +1,48 @@
+# Build, lint, Go tests, generated-type drift and an offline CDK synth with cdk-nag.
+# No AWS credentials: nothing here can reach an AWS account.
+name: check
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Make sure the AWS SDK and CDK never pick up credentials or a profile.
+      AWS_CONFIG_FILE: /dev/null
+      AWS_SHARED_CREDENTIALS_FILE: /dev/null
+      CDK_DISABLE_VERSION_CHECK: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: Install golangci-lint
+        run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0
+
+      - run: npm ci
+
+      - name: Build, lint, Go tests, generated types
+        run: npm run check
+
+      - name: CDK synth and cdk-nag (offline)
+        run: npm run synth:check -w infra

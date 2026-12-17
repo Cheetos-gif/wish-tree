@@ -1,11 +1,152 @@
-import PagePlaceholder from '../components/PagePlaceholder';
+import { useState } from 'react';
+import type { FormEvent } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useSearchParams } from 'react-router-dom';
+import { useWishBoard, type BoardFilters } from '../api/hooks';
+import { TextField } from '../components/Field';
+import PageTitle from '../components/PageTitle';
+import { EmptyState, ErrorState, Loading } from '../components/States';
+import WishCard from '../components/WishCard';
 
-// TODO: implement. Route: /
+const PRICE_BANDS = {
+  any: {},
+  under500: { maxPrice: 500 },
+  from500to1000: { minPrice: 500, maxPrice: 1000 },
+  over1000: { minPrice: 1000 },
+} as const satisfies Record<string, BoardFilters>;
+type Band = keyof typeof PRICE_BANDS;
+const isBand = (v: string | null): v is Band => v !== null && v in PRICE_BANDS;
+
+/** Public board of open wishes, filtered by city and price. Route: / */
 export default function WishBoard() {
+  const { t } = useTranslation();
+  const [params, setParams] = useSearchParams();
+  const city = params.get('city')?.trim() ?? '';
+  const rawBand = params.get('price');
+  const band: Band = isBand(rawBand) ? rawBand : 'any';
+  const [cityInput, setCityInput] = useState(city);
+  const [bandInput, setBandInput] = useState<Band>(band);
+
+  const filters: BoardFilters = { ...(city ? { city } : {}), ...PRICE_BANDS[band] };
+  const q = useWishBoard(filters);
+  const wishes = q.data?.pages.flatMap((p) => p.data) ?? [];
+  const filtered = Boolean(city) || band !== 'any';
+
+  const apply = (e: FormEvent) => {
+    e.preventDefault();
+    const next = new URLSearchParams();
+    if (cityInput.trim()) next.set('city', cityInput.trim());
+    if (bandInput !== 'any') next.set('price', bandInput);
+    setParams(next);
+  };
+  const clear = () => {
+    setCityInput('');
+    setBandInput('any');
+    setParams(new URLSearchParams());
+  };
+
   return (
-    <PagePlaceholder
-      title="Wish board"
-      description="Public browse of Open wishes, filter by city."
-    />
+    <section className="space-y-6">
+      <div className="space-y-3">
+        <PageTitle title={t('board.title')}>{t('board.title')}</PageTitle>
+        <p className="max-w-prose text-lg">{t('board.intro')}</p>
+        <p className="text-ink-soft">🔒 {t('common.privacyNote')}</p>
+      </div>
+
+      <form
+        onSubmit={apply}
+        className="card space-y-4"
+        aria-label={t('board.filters')}
+        role="search"
+      >
+        <div className="grid gap-4 sm:grid-cols-2">
+          <TextField
+            label={t('board.city')}
+            hint={t('board.cityHint')}
+            value={cityInput}
+            onChange={(e) => setCityInput(e.target.value)}
+            autoComplete="address-level2"
+            maxLength={100}
+          />
+          <fieldset>
+            <legend className="field-label">{t('board.price')}</legend>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {(Object.keys(PRICE_BANDS) as Band[]).map((b) => (
+                <label
+                  key={b}
+                  className={`inline-flex min-h-tap cursor-pointer items-center rounded-full border-2 px-4 font-semibold has-[:focus-visible]:outline has-[:focus-visible]:outline-[3px] has-[:focus-visible]:outline-pine ${
+                    bandInput === b ? 'border-pine bg-pine text-white' : 'border-ink/20 bg-card'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="price"
+                    value={b}
+                    checked={bandInput === b}
+                    onChange={() => setBandInput(b)}
+                    className="sr-only"
+                  />
+                  {b === 'any' ? t('board.anyPrice') : t(`board.${b}`)}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        </div>
+        <div className="flex flex-wrap gap-3">
+          <button type="submit" className="btn-primary">
+            {t('board.apply')}
+          </button>
+          {filtered && (
+            <button type="button" className="btn-quiet" onClick={clear}>
+              {t('board.clear')}
+            </button>
+          )}
+        </div>
+      </form>
+
+      <section aria-labelledby="results-title" className="space-y-4">
+        <h2 id="results-title" className="sr-only">
+          {t('board.results')}
+        </h2>
+        {q.isPending ? (
+          <Loading />
+        ) : q.isError ? (
+          <ErrorState error={q.error} onRetry={() => q.refetch()} />
+        ) : wishes.length === 0 ? (
+          <EmptyState
+            title={t('board.emptyTitle')}
+            action={
+              filtered ? (
+                <button type="button" className="btn-secondary" onClick={clear}>
+                  {t('board.clear')}
+                </button>
+              ) : undefined
+            }
+          >
+            {t('board.emptyText')}
+          </EmptyState>
+        ) : (
+          <>
+            <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {wishes.map((w) => (
+                <li key={w.wishId}>
+                  <WishCard wish={w} />
+                </li>
+              ))}
+            </ul>
+            {q.hasNextPage && (
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => q.fetchNextPage()}
+                disabled={q.isFetchingNextPage}
+              >
+                {q.isFetchingNextPage ? t('common.loading') : t('common.showMore')}
+              </button>
+            )}
+          </>
+        )}
+      </section>
+    </section>
   );
 }

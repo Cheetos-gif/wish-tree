@@ -15,7 +15,13 @@ export default tseslint.config(
     rules: reactHooks.configs.recommended.rules,
   },
   {
-    files: ['backend/**/*.ts', 'infra/**/*.ts', '*.mjs', '**/*.config.{js,mjs,cjs,ts}'],
+    files: [
+      'backend/**/*.ts',
+      'infra/**/*.ts',
+      '*.mjs',
+      'scripts/**/*.mjs',
+      '**/*.config.{js,mjs,cjs,ts}',
+    ],
     languageOptions: { globals: globals.node },
   },
   prettier,

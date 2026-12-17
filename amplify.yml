@@ -1,0 +1,21 @@
+# Amplify Hosting build for the npm-workspaces monorepo. The web app is in frontend/, but
+# it needs the root lockfile and the shared workspace, so install and build from the root.
+# infra/lib/wish-tree-stack.ts passes this same file to the Amplify app as its buildSpec.
+version: 1
+applications:
+  - appRoot: frontend
+    frontend:
+      phases:
+        preBuild:
+          commands:
+            - cd "$CODEBUILD_SRC_DIR" && npm ci --cache "$CODEBUILD_SRC_DIR/frontend/.npm" --prefer-offline
+        build:
+          commands:
+            - cd "$CODEBUILD_SRC_DIR" && npm run build -w shared && npm run build -w frontend
+      artifacts:
+        baseDirectory: dist
+        files:
+          - '**/*'
+      cache:
+        paths:
+          - .npm/**/*

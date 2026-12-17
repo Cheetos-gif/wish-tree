@@ -1,14 +1,22 @@
+import { lazy } from 'react';
 import { Route, Routes } from 'react-router-dom';
 import Layout from './components/Layout';
-import WishBoard from './pages/WishBoard';
-import WishDetail from './pages/WishDetail';
-import ClaimConfirmation from './pages/ClaimConfirmation';
-import MyWishes from './pages/MyWishes';
-import SignIn from './pages/SignIn';
-import NgoDashboard from './pages/NgoDashboard';
-import UploadLetters from './pages/UploadLetters';
-import ReviewWish from './pages/ReviewWish';
-import StatusThankYou from './pages/StatusThankYou';
+import RequireGroup from './components/RequireGroup';
+
+// Each route is its own chunk: donors on phones never download the NGO screens.
+const WishBoard = lazy(() => import('./pages/WishBoard'));
+const WishDetail = lazy(() => import('./pages/WishDetail'));
+const ClaimConfirmation = lazy(() => import('./pages/ClaimConfirmation'));
+const MyWishes = lazy(() => import('./pages/MyWishes'));
+const StatusThankYou = lazy(() => import('./pages/StatusThankYou'));
+const SignIn = lazy(() => import('./pages/SignIn'));
+const NgoDashboard = lazy(() => import('./pages/NgoDashboard'));
+const UploadLetters = lazy(() => import('./pages/UploadLetters'));
+const NgoWishes = lazy(() => import('./pages/NgoWishes'));
+const ReviewWish = lazy(() => import('./pages/ReviewWish'));
+const NgoManageWish = lazy(() => import('./pages/NgoManageWish'));
+const NgoProfile = lazy(() => import('./pages/NgoProfile'));
+const NotFound = lazy(() => import('./pages/NotFound'));
 
 export default function App() {
   return (
@@ -16,13 +24,82 @@ export default function App() {
       <Route element={<Layout />}>
         <Route index element={<WishBoard />} />
         <Route path="/wishes/:wishId" element={<WishDetail />} />
-        <Route path="/wishes/:wishId/claimed" element={<ClaimConfirmation />} />
-        <Route path="/my-wishes" element={<MyWishes />} />
         <Route path="/sign-in" element={<SignIn />} />
-        <Route path="/ngo" element={<NgoDashboard />} />
-        <Route path="/ngo/upload" element={<UploadLetters />} />
-        <Route path="/ngo/wishes/:wishId/review" element={<ReviewWish />} />
-        <Route path="/wishes/:wishId/status" element={<StatusThankYou />} />
+
+        <Route
+          path="/wishes/:wishId/claimed"
+          element={
+            <RequireGroup group="donor">
+              <ClaimConfirmation />
+            </RequireGroup>
+          }
+        />
+        <Route
+          path="/wishes/:wishId/status"
+          element={
+            <RequireGroup group="donor">
+              <StatusThankYou />
+            </RequireGroup>
+          }
+        />
+        <Route
+          path="/my-wishes"
+          element={
+            <RequireGroup group="donor">
+              <MyWishes />
+            </RequireGroup>
+          }
+        />
+
+        <Route
+          path="/ngo"
+          element={
+            <RequireGroup group="ngo">
+              <NgoDashboard />
+            </RequireGroup>
+          }
+        />
+        <Route
+          path="/ngo/upload"
+          element={
+            <RequireGroup group="ngo">
+              <UploadLetters />
+            </RequireGroup>
+          }
+        />
+        <Route
+          path="/ngo/wishes"
+          element={
+            <RequireGroup group="ngo">
+              <NgoWishes />
+            </RequireGroup>
+          }
+        />
+        <Route
+          path="/ngo/wishes/:wishId/review"
+          element={
+            <RequireGroup group="ngo">
+              <ReviewWish />
+            </RequireGroup>
+          }
+        />
+        <Route
+          path="/ngo/wishes/:wishId"
+          element={
+            <RequireGroup group="ngo">
+              <NgoManageWish />
+            </RequireGroup>
+          }
+        />
+        <Route
+          path="/ngo/profile"
+          element={
+            <RequireGroup group="ngo">
+              <NgoProfile />
+            </RequireGroup>
+          }
+        />
+        <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>
   );

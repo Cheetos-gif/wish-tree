@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -6,6 +7,7 @@ import {
   RemovalPolicy,
   Stack,
   type StackProps,
+  Validations,
   aws_amplify as amplify,
   aws_apigateway as apigw,
   aws_budgets as budgets,
@@ -17,37 +19,136 @@ import {
   aws_lambda as lambda,
   aws_lambda_event_sources as eventSources,
   aws_lambda_nodejs as nodejs,
+  aws_logs as logs,
   aws_s3 as s3,
   aws_ses as ses,
 } from 'aws-cdk-lib';
+import { GoFunction } from '@aws-cdk/aws-lambda-go-alpha';
 import type { Construct } from 'constructs';
+import { buildApiDefinition } from './api-definition';
+import { bedrockModelArns, inferenceProfileModel } from './config';
+import { appSecurityHeaders } from './security-headers';
 
-const HANDLERS_DIR = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  '../../backend/src/handlers',
-);
+const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const BACKEND_DIR = path.join(ROOT_DIR, 'backend');
+const HANDLERS_DIR = path.join(BACKEND_DIR, 'src/handlers');
+const SPEC_PATH = path.join(ROOT_DIR, 'openapi/openapi.yaml');
+const AMPLIFY_BUILD_SPEC = path.join(ROOT_DIR, 'amplify.yml');
 
 export interface WishTreeStackProps extends StackProps {
+  /** Short name (dev, prod) used in every fixed resource name, so stages share an account. */
+  stage: string;
+  /** Git branch the Amplify app builds. */
+  amplifyBranch: string;
   sesSenderEmail: string;
   budgetAlertEmail: string;
   frontendOrigin: string;
   bedrockModelId: string;
   bedrockRegion: string;
+  /**
+   * SES sandbox only: verified demo recipient addresses. In the sandbox SES also checks the
+   * sender's IAM permission against each recipient identity, so these are added to the
+   * SendEmail policy. Leave empty once the account has SES production access.
+   */
+  sesSandboxRecipients?: string[];
+  /** Optional reserved concurrency for the AI pipeline (needs account headroom, see README). */
+  pipelineReservedConcurrency?: number;
 }
+
+/** API Gateway limits. Low on purpose: a hackathon demo on a $10 budget. */
+export const API_THROTTLE = {
+  stage: { rateLimit: 10, burstLimit: 20 },
+  // Claims send email and write two tables; uploads start the paid AI pipeline.
+  methods: {
+    '/wishes/{wishId}/claim/POST': { rateLimit: 2, burstLimit: 5 },
+    '/upload-url/POST': { rateLimit: 2, burstLimit: 5 },
+  },
+} as const;
+
+/** Attributes the ngoId-status index copies: exactly what the NGO view (NgoWish) needs. */
+const NGO_INDEX_ATTRIBUTES = [
+  'city',
+  'wishText',
+  'childAge',
+  'giftIdea',
+  'giftPrice',
+  'redactedImageUrl',
+  'thankYouNoteUrl',
+  'donorId',
+  'createdAt',
+  'updatedAt',
+  'claimedAt',
+  'giftReceivedAt',
+  'deliveredAt',
+  'rejectReason',
+];
+
+/** Attributes the donorId-claimedAt index copies: what the donor view (DonorWish) needs. */
+const DONOR_INDEX_ATTRIBUTES = [
+  'status',
+  'city',
+  'wishText',
+  'childAge',
+  'giftIdea',
+  'giftPrice',
+  'redactedImageUrl',
+  'thankYouNoteUrl',
+  'createdAt',
+  'updatedAt',
+  'giftReceivedAt',
+  'deliveredAt',
+];
 
 export class WishTreeStack extends Stack {
   constructor(scope: Construct, id: string, props: WishTreeStackProps) {
     super(scope, id, props);
+    // Prefix for resources that need a readable, fixed name.
+    const name = (suffix: string) => `wish-tree-${props.stage}-${suffix}`;
+
+    // Lambda defaults: two-week logs, bounded timeouts.
+    const logGroup = (name: string) =>
+      new logs.LogGroup(this, `${name}Logs`, {
+        retention: logs.RetentionDays.TWO_WEEKS,
+        removalPolicy: RemovalPolicy.DESTROY,
+      });
 
     // ---------- Auth: Cognito user pool + groups ----------
     const userPool = new cognito.UserPool(this, 'UserPool', {
-      userPoolName: 'wish-tree-users',
+      userPoolName: name('users'),
       selfSignUpEnabled: true,
       signInAliases: { email: true },
       autoVerify: { email: true },
+      accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
+      // Optional app-based MFA (no SMS cost). NGO staff should turn it on.
+      mfa: cognito.Mfa.OPTIONAL,
+      mfaSecondFactor: { otp: true, sms: false },
+      passwordPolicy: {
+        minLength: 10,
+        requireLowercase: true,
+        requireUppercase: true,
+        requireDigits: true,
+        requireSymbols: true,
+      },
+      // The NGO a staff member works for. Only an admin can set it: the web client may read
+      // it (it is in the ID token) but not write it, at sign-up or later.
+      customAttributes: {
+        ngoId: new cognito.StringAttribute({ minLen: 1, maxLen: 64, mutable: true }),
+      },
       removalPolicy: RemovalPolicy.DESTROY, // hackathon: DESTROY for easy teardown
     });
-    const userPoolClient = userPool.addClient('WebClient', { generateSecret: false });
+    const userPoolClient = userPool.addClient('WebClient', {
+      generateSecret: false,
+      // SRP only: the password never leaves the browser. No custom or plain-password flows.
+      authFlows: { userSrp: true },
+      preventUserExistenceErrors: true,
+      readAttributes: new cognito.ClientAttributes()
+        .withStandardAttributes({ email: true, emailVerified: true, fullname: true })
+        .withCustomAttributes('ngoId'),
+      writeAttributes: new cognito.ClientAttributes().withStandardAttributes({
+        email: true,
+        fullname: true,
+      }),
+    });
     new cognito.CfnUserPoolGroup(this, 'NgoGroup', {
       userPoolId: userPool.userPoolId,
       groupName: 'ngo',
@@ -57,13 +158,39 @@ export class WishTreeStack extends Stack {
       groupName: 'donor',
     });
 
+    // Post-confirmation trigger: every confirmed self sign-up joins the donor group.
+    // No dependency cycle: the pool references the function, and the group permission is a
+    // separate policy that references the pool, which the function does not depend on.
+    const postConfirmationFn = new GoFunction(this, 'PostConfirmationFn', {
+      entry: path.join(BACKEND_DIR, 'cmd', 'postConfirmation'),
+      moduleDir: BACKEND_DIR,
+      runtime: lambda.Runtime.PROVIDED_AL2023,
+      architecture: lambda.Architecture.ARM_64,
+      timeout: Duration.seconds(5), // Cognito waits at most 5 s for a trigger
+      memorySize: 128,
+      logGroup: logGroup('PostConfirmationFn'),
+      bundling: { cgoEnabled: false, goBuildFlags: ['-trimpath', '-ldflags="-s -w"'] },
+    });
+    userPool.addTrigger(cognito.UserPoolOperation.POST_CONFIRMATION, postConfirmationFn);
+    new iam.Policy(this, 'PostConfirmationAddToGroup', {
+      roles: [postConfirmationFn.role!],
+      statements: [
+        new iam.PolicyStatement({
+          actions: ['cognito-idp:AdminAddUserToGroup'],
+          resources: [userPool.userPoolArn],
+        }),
+      ],
+    });
+
     // ---------- Data: DynamoDB ----------
     const tableDefaults = {
       billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
       removalPolicy: RemovalPolicy.DESTROY,
+      // Point-in-time recovery: undo a bad write or delete for up to 35 days.
+      pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },
     };
     const wishesTable = new dynamodb.Table(this, 'WishesTable', {
-      tableName: 'Wishes',
+      tableName: name('wishes'),
       partitionKey: { name: 'wishId', type: dynamodb.AttributeType.STRING },
       ...tableDefaults,
     });
@@ -72,27 +199,63 @@ export class WishTreeStack extends Stack {
       partitionKey: { name: 'status', type: dynamodb.AttributeType.STRING },
       sortKey: { name: 'city', type: dynamodb.AttributeType.STRING },
     });
+    // An NGO's own wishes by status (review queue, dashboard). Copies only the NGO view's
+    // fields, so private attributes and the original letter key stay out of the index.
+    wishesTable.addGlobalSecondaryIndex({
+      indexName: 'ngoId-status-index',
+      partitionKey: { name: 'ngoId', type: dynamodb.AttributeType.STRING },
+      sortKey: { name: 'status', type: dynamodb.AttributeType.STRING },
+      projectionType: dynamodb.ProjectionType.INCLUDE,
+      nonKeyAttributes: NGO_INDEX_ATTRIBUTES,
+    });
+    // A donor's claimed wishes, newest first (My wishes). Sparse: only claimed wishes have
+    // a donorId. Added before the first deploy: a new GSI on a live table needs a backfill.
+    wishesTable.addGlobalSecondaryIndex({
+      indexName: 'donorId-claimedAt-index',
+      partitionKey: { name: 'donorId', type: dynamodb.AttributeType.STRING },
+      sortKey: { name: 'claimedAt', type: dynamodb.AttributeType.STRING },
+      projectionType: dynamodb.ProjectionType.INCLUDE,
+      nonKeyAttributes: DONOR_INDEX_ATTRIBUTES,
+    });
     const ngosTable = new dynamodb.Table(this, 'NgosTable', {
-      tableName: 'NGOs',
+      tableName: name('ngos'),
       partitionKey: { name: 'ngoId', type: dynamodb.AttributeType.STRING },
       ...tableDefaults,
     });
     const donorsTable = new dynamodb.Table(this, 'DonorsTable', {
-      tableName: 'Donors',
+      tableName: name('donors'),
       partitionKey: { name: 'donorId', type: dynamodb.AttributeType.STRING },
       ...tableDefaults,
     });
 
-    // ---------- Storage: private letters bucket ----------
-    const lettersBucket = new s3.Bucket(this, 'LettersBucket', {
+    // ---------- Storage: S3 server access logs (who read or wrote a letter) ----------
+    const accessLogsBucket = new s3.Bucket(this, 'AccessLogsBucket', {
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
       encryption: s3.BucketEncryption.S3_MANAGED,
       enforceSSL: true,
+      minimumTLSVersion: 1.2,
+      objectOwnership: s3.ObjectOwnership.BUCKET_OWNER_ENFORCED,
+      lifecycleRules: [{ expiration: Duration.days(90) }],
+      removalPolicy: RemovalPolicy.RETAIN, // audit trail for the letters bucket
+    });
+
+    // ---------- Storage: private letters bucket ----------
+    const lettersBucket = new s3.Bucket(this, 'LettersBucket', {
+      serverAccessLogsBucket: accessLogsBucket,
+      serverAccessLogsPrefix: 'letters/',
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      encryption: s3.BucketEncryption.S3_MANAGED,
+      enforceSSL: true,
+      minimumTLSVersion: 1.2,
+      objectOwnership: s3.ObjectOwnership.BUCKET_OWNER_ENFORCED,
       cors: [
         {
-          allowedMethods: [s3.HttpMethods.PUT],
+          // Browser uploads with the presigned POST form. The policy pins the key, the
+          // content type and the size (10 MB).
+          allowedMethods: [s3.HttpMethods.POST],
           allowedOrigins: [props.frontendOrigin],
-          allowedHeaders: ['*'],
+          allowedHeaders: [],
+          maxAge: 600,
         },
       ],
       removalPolicy: RemovalPolicy.RETAIN, // originals contain kids' data: never auto-delete
@@ -100,21 +263,28 @@ export class WishTreeStack extends Stack {
 
     // ---------- Storage: redacted images, served only via CloudFront ----------
     const redactedBucket = new s3.Bucket(this, 'RedactedBucket', {
+      serverAccessLogsBucket: accessLogsBucket,
+      serverAccessLogsPrefix: 'redacted/',
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL, // CloudFront OAC reads it; no direct public access
       encryption: s3.BucketEncryption.S3_MANAGED,
       enforceSSL: true,
+      minimumTLSVersion: 1.2,
+      objectOwnership: s3.ObjectOwnership.BUCKET_OWNER_ENFORCED,
       removalPolicy: RemovalPolicy.DESTROY,
       autoDeleteObjects: true,
     });
+    // The only origin is the redacted bucket. The letters bucket is never behind CloudFront.
     const distribution = new cloudfront.Distribution(this, 'RedactedCdn', {
       defaultBehavior: {
         origin: origins.S3BucketOrigin.withOriginAccessControl(redactedBucket),
         viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+        allowedMethods: cloudfront.AllowedMethods.ALLOW_GET_HEAD,
+        responseHeadersPolicy: cloudfront.ResponseHeadersPolicy.SECURITY_HEADERS,
       },
     });
 
     // ---------- Email: SES ----------
-    new ses.EmailIdentity(this, 'SenderIdentity', {
+    const senderIdentity = new ses.EmailIdentity(this, 'SenderIdentity', {
       identity: ses.Identity.email(props.sesSenderEmail),
     });
 
@@ -128,28 +298,45 @@ export class WishTreeStack extends Stack {
       CDN_URL: `https://${distribution.distributionDomainName}`,
       SES_SENDER_EMAIL: props.sesSenderEmail,
     };
-    const fn = (name: string, file: string, extra: Partial<nodejs.NodejsFunctionProps> = {}) =>
-      new nodejs.NodejsFunction(this, name, {
-        entry: path.join(HANDLERS_DIR, `${file}.ts`),
-        handler: 'handler',
-        runtime: lambda.Runtime.NODEJS_22_X,
+    // API handlers: Go on provided.al2023 / arm64, one binary per backend/cmd/<operationId>.
+    const goFn = (name: string, operationId: string) =>
+      new GoFunction(this, name, {
+        entry: path.join(BACKEND_DIR, 'cmd', operationId),
+        moduleDir: BACKEND_DIR,
+        runtime: lambda.Runtime.PROVIDED_AL2023,
+        architecture: lambda.Architecture.ARM_64,
         timeout: Duration.seconds(15),
         memorySize: 256,
-        environment: commonEnv,
-        ...extra,
+        environment: { ...commonEnv, FRONTEND_ORIGIN: props.frontendOrigin },
+        logGroup: logGroup(name),
+        bundling: { cgoEnabled: false, goBuildFlags: ['-trimpath', '-ldflags="-s -w"'] },
       });
 
-    const healthFn = fn('HealthFn', 'health');
-    const uploadUrlFn = fn('UploadUrlFn', 'uploadUrl');
-    const listWishesFn = fn('ListWishesFn', 'listWishes');
-    const getWishFn = fn('GetWishFn', 'getWish');
-    const claimWishFn = fn('ClaimWishFn', 'claimWish');
-    const reviewWishFn = fn('ReviewWishFn', 'reviewWish');
-    const approveWishFn = fn('ApproveWishFn', 'approveWish');
-    const updateStatusFn = fn('UpdateStatusFn', 'updateStatus');
-    const pipelineFn = fn('PipelineFn', 'pipeline', {
+    const healthFn = goFn('HealthFn', 'health');
+    const uploadUrlFn = goFn('UploadUrlFn', 'uploadUrl');
+    const listWishesFn = goFn('ListWishesFn', 'listWishes');
+    const getWishFn = goFn('GetWishFn', 'getWish');
+    const claimWishFn = goFn('ClaimWishFn', 'claimWish');
+    const reviewWishFn = goFn('ReviewWishFn', 'reviewWish');
+    const approveWishFn = goFn('ApproveWishFn', 'approveWish');
+    const updateStatusFn = goFn('UpdateStatusFn', 'updateStatus');
+    const listNgoWishesFn = goFn('ListNgoWishesFn', 'listNgoWishes');
+    const getNgoProfileFn = goFn('GetNgoProfileFn', 'getNgoProfile');
+    const putNgoProfileFn = goFn('PutNgoProfileFn', 'putNgoProfile');
+    const rejectWishFn = goFn('RejectWishFn', 'rejectWish');
+    const getNgoWishFn = goFn('GetNgoWishFn', 'getNgoWish');
+    const listMyWishesFn = goFn('ListMyWishesFn', 'listMyWishes');
+    const getMyWishFn = goFn('GetMyWishFn', 'getMyWish');
+
+    // AI pipeline stays on Node.js (separate scope).
+    const pipelineFn = new nodejs.NodejsFunction(this, 'PipelineFn', {
+      entry: path.join(HANDLERS_DIR, 'pipeline.ts'),
+      handler: 'handler',
+      runtime: lambda.Runtime.NODEJS_26_X,
       timeout: Duration.minutes(2),
       memorySize: 512,
+      logGroup: logGroup('PipelineFn'),
+      reservedConcurrentExecutions: props.pipelineReservedConcurrency,
       environment: {
         ...commonEnv,
         BEDROCK_MODEL_ID: props.bedrockModelId,
@@ -157,80 +344,184 @@ export class WishTreeStack extends Stack {
       },
     });
 
-    // Permissions (broad-but-scoped; tighten per handler when implementing)
-    lettersBucket.grantPut(uploadUrlFn);
-    wishesTable.grantReadData(listWishesFn);
-    wishesTable.grantReadData(getWishFn);
-    wishesTable.grantReadWriteData(claimWishFn);
-    donorsTable.grantReadData(claimWishFn);
-    ngosTable.grantReadData(claimWishFn);
-    wishesTable.grantReadWriteData(reviewWishFn);
-    wishesTable.grantReadWriteData(approveWishFn);
-    wishesTable.grantReadWriteData(updateStatusFn);
-    donorsTable.grantReadData(updateStatusFn);
-    lettersBucket.grantReadWrite(updateStatusFn); // thank-you note upload (TODO: decide bucket)
-    updateStatusFn.addToRolePolicy(
-      new iam.PolicyStatement({ actions: ['ses:SendEmail', 'ses:SendRawEmail'], resources: ['*'] }),
+    // Permissions: each handler gets only the actions it calls, on the tables it uses.
+    // Index ARNs are included only where a handler queries an index.
+    const allow = (fn: lambda.IFunction, actions: string[], resources: string[]) =>
+      fn.addToRolePolicy(new iam.PolicyStatement({ actions, resources }));
+    const indexArn = (name: string) => `${wishesTable.tableArn}/index/${name}`;
+    const sesRecipientArns = (props.sesSandboxRecipients ?? []).map((email) =>
+      this.formatArn({ service: 'ses', resource: 'identity', resourceName: email }),
     );
-    lettersBucket.grantRead(pipelineFn);
-    redactedBucket.grantWrite(pipelineFn);
-    wishesTable.grantWriteData(pipelineFn);
-    ngosTable.grantReadData(pipelineFn);
+    // SES v2 SendEmail, from the verified sender only (plus sandbox demo recipients).
+    const sendEmail = new iam.PolicyStatement({
+      actions: ['ses:SendEmail'],
+      resources: [senderIdentity.emailIdentityArn, ...sesRecipientArns],
+    });
+
+    // Presigned POST for letters/{ngoId}/... and thank-you/{ngoId}/...: signed with this role.
+    allow(
+      uploadUrlFn,
+      ['s3:PutObject'],
+      [lettersBucket.arnForObjects('letters/*'), lettersBucket.arnForObjects('thank-you/*')],
+    );
+    // A thank-you upload checks the wish is the caller's and claimed.
+    allow(uploadUrlFn, ['dynamodb:GetItem'], [wishesTable.tableArn]);
+    allow(listWishesFn, ['dynamodb:Query'], [indexArn('status-city-index')]);
+    allow(getWishFn, ['dynamodb:GetItem'], [wishesTable.tableArn]);
+    allow(claimWishFn, ['dynamodb:GetItem', 'dynamodb:UpdateItem'], [wishesTable.tableArn]);
+    // The donor profile is created on first claim.
+    allow(claimWishFn, ['dynamodb:GetItem', 'dynamodb:PutItem'], [donorsTable.tableArn]);
+    allow(claimWishFn, ['dynamodb:GetItem'], [ngosTable.tableArn]);
+    claimWishFn.addToRolePolicy(sendEmail); // drop-off address email
+    allow(reviewWishFn, ['dynamodb:GetItem', 'dynamodb:UpdateItem'], [wishesTable.tableArn]);
+    allow(approveWishFn, ['dynamodb:GetItem', 'dynamodb:UpdateItem'], [wishesTable.tableArn]);
+    allow(updateStatusFn, ['dynamodb:GetItem', 'dynamodb:UpdateItem'], [wishesTable.tableArn]);
+    allow(updateStatusFn, ['dynamodb:GetItem'], [donorsTable.tableArn]);
+    // HeadObject on the redacted thank-you note (needs s3:GetObject).
+    allow(updateStatusFn, ['s3:GetObject'], [redactedBucket.arnForObjects('thank-you/*')]);
+    updateStatusFn.addToRolePolicy(sendEmail); // thank-you email
+    allow(listNgoWishesFn, ['dynamodb:Query'], [indexArn('ngoId-status-index')]);
+    allow(getNgoProfileFn, ['dynamodb:GetItem'], [ngosTable.tableArn]);
+    // Saving an address emails donors of Claimed wishes: read the old profile, list the
+    // NGO's claimed wishes, look up each donor.
+    allow(putNgoProfileFn, ['dynamodb:GetItem', 'dynamodb:UpdateItem'], [ngosTable.tableArn]);
+    allow(putNgoProfileFn, ['dynamodb:Query'], [indexArn('ngoId-status-index')]);
+    allow(putNgoProfileFn, ['dynamodb:GetItem'], [donorsTable.tableArn]);
+    putNgoProfileFn.addToRolePolicy(sendEmail); // drop-off address update
+    allow(rejectWishFn, ['dynamodb:GetItem', 'dynamodb:UpdateItem'], [wishesTable.tableArn]);
+    // A rejected letter's original photo is deleted.
+    allow(rejectWishFn, ['s3:DeleteObject'], [lettersBucket.arnForObjects('letters/*')]);
+    allow(getNgoWishFn, ['dynamodb:GetItem'], [wishesTable.tableArn]);
+    // Presigned GET of the original letter for the review screen.
+    allow(getNgoWishFn, ['s3:GetObject'], [lettersBucket.arnForObjects('letters/*')]);
+    allow(listMyWishesFn, ['dynamodb:Query'], [indexArn('donorId-claimedAt-index')]);
+    allow(getMyWishFn, ['dynamodb:GetItem'], [wishesTable.tableArn, ngosTable.tableArn]);
+
+    // AI pipeline (teammate's scope): only what the TODO in pipeline.ts needs. Read the
+    // uploaded letter, write the redacted image, create the wish, read its NGO. Add actions
+    // here explicitly if the pipeline grows; don't go back to the broad grant* helpers.
+    allow(
+      pipelineFn,
+      ['s3:GetObject'],
+      [lettersBucket.arnForObjects('letters/*'), lettersBucket.arnForObjects('thank-you/*')],
+    );
+    allow(pipelineFn, ['s3:PutObject'], [redactedBucket.arnForObjects('*')]);
+    allow(pipelineFn, ['dynamodb:PutItem'], [wishesTable.tableArn]);
+    allow(pipelineFn, ['dynamodb:GetItem'], [ngosTable.tableArn]);
     pipelineFn.addToRolePolicy(
       new iam.PolicyStatement({
+        // These Textract and Rekognition actions have no resource-level permissions.
         actions: [
           'textract:DetectDocumentText',
           'textract:AnalyzeDocument',
           'rekognition:DetectFaces',
-          'bedrock:InvokeModel',
         ],
         resources: ['*'],
       }),
     );
+    pipelineFn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ['bedrock:InvokeModel'],
+        resources: bedrockModelArns(
+          this.partition,
+          this.account,
+          props.bedrockRegion,
+          props.bedrockModelId,
+        ),
+      }),
+    );
 
-    // Pipeline trigger: new object in the private bucket's letters/ prefix
+    // Pipeline triggers: new letters, and thank-you notes to redact into the public bucket
+    // (see the contract in backend/src/handlers/pipeline.ts).
     pipelineFn.addEventSource(
       new eventSources.S3EventSource(lettersBucket, {
         events: [s3.EventType.OBJECT_CREATED],
         filters: [{ prefix: 'letters/' }],
       }),
     );
+    pipelineFn.addEventSource(
+      new eventSources.S3EventSource(lettersBucket, {
+        events: [s3.EventType.OBJECT_CREATED],
+        filters: [{ prefix: 'thank-you/' }],
+      }),
+    );
 
-    // ---------- API Gateway (REST) ----------
-    const api = new apigw.RestApi(this, 'Api', {
-      restApiName: 'wish-tree-api',
-      deployOptions: { stageName: 'prod' },
-      defaultCorsPreflightOptions: {
-        allowOrigins: [props.frontendOrigin],
-        allowMethods: apigw.Cors.ALL_METHODS,
-        allowHeaders: ['Content-Type', 'Authorization'],
-      },
-    });
-    const authorizer = new apigw.CognitoUserPoolsAuthorizer(this, 'Authorizer', {
-      cognitoUserPools: [userPool],
-    });
-    // Group membership (ngo / donor) is checked inside handlers via the cognito:groups claim. TODO
-    const secured = {
-      authorizer,
-      authorizationType: apigw.AuthorizationType.COGNITO,
+    // ---------- API Gateway (REST), defined by openapi/openapi.yaml ----------
+    const apiFunctions: Record<string, lambda.IFunction> = {
+      health: healthFn,
+      uploadUrl: uploadUrlFn,
+      listWishes: listWishesFn,
+      getWish: getWishFn,
+      claimWish: claimWishFn,
+      reviewWish: reviewWishFn,
+      approveWish: approveWishFn,
+      updateStatus: updateStatusFn,
+      listNgoWishes: listNgoWishesFn,
+      getNgoProfile: getNgoProfileFn,
+      putNgoProfile: putNgoProfileFn,
+      rejectWish: rejectWishFn,
+      getNgoWish: getNgoWishFn,
+      listMyWishes: listMyWishesFn,
+      getMyWish: getMyWishFn,
     };
-    const int = (f: lambda.IFunction) => new apigw.LambdaIntegration(f);
-
-    api.root.addResource('health').addMethod('GET', int(healthFn));
-    api.root.addResource('upload-url').addMethod('POST', int(uploadUrlFn), secured);
-    const wishes = api.root.addResource('wishes');
-    wishes.addMethod('GET', int(listWishesFn)); // public
-    const wish = wishes.addResource('{wishId}');
-    wish.addMethod('GET', int(getWishFn)); // public
-    wish.addResource('claim').addMethod('POST', int(claimWishFn), secured);
-    wish.addResource('review').addMethod('PUT', int(reviewWishFn), secured);
-    wish.addResource('approve').addMethod('POST', int(approveWishFn), secured);
-    wish.addResource('status').addMethod('PATCH', int(updateStatusFn), secured);
+    const api = new apigw.SpecRestApi(this, 'Api', {
+      restApiName: name('api'),
+      deployOptions: {
+        stageName: 'prod',
+        // Access log per request: ids, route, status, latency. No IP, user, headers or body.
+        accessLogDestination: new apigw.LogGroupLogDestination(logGroup('ApiAccess')),
+        accessLogFormat: apigw.AccessLogFormat.custom(
+          JSON.stringify({
+            requestId: apigw.AccessLogField.contextRequestId(),
+            time: apigw.AccessLogField.contextRequestTime(),
+            method: apigw.AccessLogField.contextHttpMethod(),
+            resource: apigw.AccessLogField.contextResourcePath(),
+            status: apigw.AccessLogField.contextStatus(),
+            latencyMs: apigw.AccessLogField.contextResponseLatency(),
+            error: apigw.AccessLogField.contextErrorResponseType(),
+          }),
+        ),
+        throttlingRateLimit: API_THROTTLE.stage.rateLimit,
+        throttlingBurstLimit: API_THROTTLE.stage.burstLimit,
+        methodOptions: Object.fromEntries(
+          Object.entries(API_THROTTLE.methods).map(([route, t]) => [
+            route,
+            { throttlingRateLimit: t.rateLimit, throttlingBurstLimit: t.burstLimit },
+          ]),
+        ),
+      },
+      apiDefinition: apigw.ApiDefinition.fromInline(
+        buildApiDefinition(this, {
+          specPath: SPEC_PATH,
+          functions: apiFunctions,
+          userPoolArn: userPool.userPoolArn,
+          allowOrigin: props.frontendOrigin,
+        }),
+      ),
+    });
+    // Group membership (ngo / donor) is enforced in the handlers from the cognito:groups claim.
+    for (const [operationId, f] of Object.entries(apiFunctions)) {
+      f.addPermission(`${operationId}ApiInvoke`, {
+        principal: new iam.ServicePrincipal('apigateway.amazonaws.com'),
+        sourceArn: api.arnForExecuteApi(),
+      });
+    }
 
     // ---------- Hosting: Amplify (connect the GitHub repo in the Amplify console) ----------
+    const cdnUrl = `https://${distribution.distributionDomainName}`;
     const amplifyApp = new amplify.CfnApp(this, 'AmplifyApp', {
-      name: 'wish-tree',
+      name: name('web'),
       platform: 'WEB',
+      // Monorepo build: same file as amplify.yml at the repo root, which Amplify also reads.
+      buildSpec: readFileSync(AMPLIFY_BUILD_SPEC, 'utf8'),
+      // CSP and other security headers on every page. The CSP allows only this stack's API,
+      // Cognito, the CDN and the letters bucket (uploads and the original-letter preview).
+      customHeaders: appSecurityHeaders({
+        apiOrigin: `https://${api.restApiId}.execute-api.${this.region}.${this.urlSuffix}`,
+        cognitoOrigin: `https://cognito-idp.${this.region}.${this.urlSuffix}`,
+        cdnOrigin: cdnUrl,
+        lettersOrigin: `https://${lettersBucket.bucketRegionalDomainName}`,
+      }),
       customRules: [
         // SPA fallback for React Router
         {
@@ -245,20 +536,20 @@ export class WishTreeStack extends Stack {
         { name: 'VITE_API_URL', value: api.url },
         { name: 'VITE_COGNITO_USER_POOL_ID', value: userPool.userPoolId },
         { name: 'VITE_COGNITO_CLIENT_ID', value: userPoolClient.userPoolClientId },
-        { name: 'VITE_CDN_URL', value: `https://${distribution.distributionDomainName}` },
+        { name: 'VITE_CDN_URL', value: cdnUrl },
         { name: 'AMPLIFY_MONOREPO_APP_ROOT', value: 'frontend' },
       ],
     });
     new amplify.CfnBranch(this, 'AmplifyMainBranch', {
       appId: amplifyApp.attrAppId,
-      branchName: 'main',
+      branchName: props.amplifyBranch,
       enableAutoBuild: true,
     });
 
     // ---------- Cost guard: $10 monthly budget ----------
     new budgets.CfnBudget(this, 'MonthlyBudget', {
       budget: {
-        budgetName: 'wish-tree-monthly-10usd',
+        budgetName: name('monthly-10usd'),
         budgetType: 'COST',
         timeUnit: 'MONTHLY',
         budgetLimit: { amount: 10, unit: 'USD' },
@@ -278,12 +569,169 @@ export class WishTreeStack extends Stack {
       })),
     });
 
+    acceptNagFindings(this, {
+      userPool,
+      api,
+      distribution,
+      accessLogsBucket,
+      uploadUrlFn,
+      updateStatusFn,
+      pipelineFn,
+      rejectWishFn,
+      getNgoWishFn,
+      bedrockModelId: props.bedrockModelId,
+    });
+
     // ---------- Outputs (copy into .env as VITE_*) ----------
     new CfnOutput(this, 'ApiUrl', { value: api.url });
     new CfnOutput(this, 'UserPoolId', { value: userPool.userPoolId });
     new CfnOutput(this, 'UserPoolClientId', { value: userPoolClient.userPoolClientId });
-    new CfnOutput(this, 'CdnUrl', { value: `https://${distribution.distributionDomainName}` });
+    new CfnOutput(this, 'CdnUrl', { value: cdnUrl });
     new CfnOutput(this, 'LettersBucketName', { value: lettersBucket.bucketName });
+    new CfnOutput(this, 'RedactedBucketName', { value: redactedBucket.bucketName });
+    new CfnOutput(this, 'WishesTableName', { value: wishesTable.tableName });
+    new CfnOutput(this, 'NgosTableName', { value: ngosTable.tableName });
     new CfnOutput(this, 'AmplifyAppId', { value: amplifyApp.attrAppId });
+  }
+}
+
+/**
+ * cdk-nag findings we accept, each with the reason. Everything else must be fixed.
+ * Listed in the README under "Template checks".
+ */
+function acceptNagFindings(
+  stack: Stack,
+  c: {
+    userPool: cognito.UserPool;
+    api: apigw.SpecRestApi;
+    distribution: cloudfront.Distribution;
+    accessLogsBucket: s3.Bucket;
+    uploadUrlFn: lambda.IFunction;
+    updateStatusFn: lambda.IFunction;
+    pipelineFn: lambda.IFunction;
+    rejectWishFn: lambda.IFunction;
+    getNgoWishFn: lambda.IFunction;
+    bedrockModelId: string;
+  },
+) {
+  const ack = (scope: Construct, id: string, reason: string) =>
+    Validations.of(scope).acknowledge({ id, reason });
+
+  // Stack-wide
+  ack(
+    stack,
+    'AwsSolutions-IAM4[Policy::arn:<AWS::Partition>:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole]',
+    'Only grants CloudWatch Logs writes. Each function has its own log group with 2-week retention.',
+  );
+
+  // Cognito
+  ack(
+    c.userPool,
+    'AwsSolutions-COG2',
+    'MFA is optional (app-based) so donors can sign up in a demo. NGO staff should enable it.',
+  );
+  ack(
+    c.userPool,
+    'AwsSolutions-COG8',
+    'The Plus feature plan is billed per user and does not fit the $10 budget.',
+  );
+
+  // API Gateway
+  ack(
+    c.api,
+    'AwsSolutions-APIG2',
+    'Request validators are set in the OpenAPI definition (x-amazon-apigateway-request-validator), which cdk-nag cannot see.',
+  );
+  ack(
+    c.api,
+    'AwsSolutions-APIG3',
+    'WAF costs about $5+ a month per web ACL, over budget. Stage and method throttling limit abuse instead.',
+  );
+  ack(
+    c.api,
+    'AwsSolutions-APIG6',
+    'Execution logs go to a log group CDK cannot set retention on, and INFO level can log request bodies (kids data). Access logs are on instead.',
+  );
+  ack(
+    c.api,
+    'AwsSolutions-IAM4[Policy::arn:<AWS::Partition>:iam::aws:policy/service-role/AmazonAPIGatewayPushToCloudWatchLogs]',
+    'Account-level role API Gateway needs to write access logs. AWS documents this managed policy for it.',
+  );
+
+  // CloudFront (serves only the redacted bucket)
+  ack(c.distribution, 'AwsSolutions-CFR1', 'No country restriction needed for redacted images.');
+  ack(
+    c.distribution,
+    'AwsSolutions-CFR2',
+    'WAF is over budget. The distribution serves only redacted, public-by-design images.',
+  );
+  ack(
+    c.distribution,
+    'AwsSolutions-CFR3',
+    'Standard logging needs an ACL-enabled bucket. The origin bucket has S3 access logs instead.',
+  );
+  ack(
+    c.distribution,
+    'AwsSolutions-CFR4',
+    'Uses the default *.cloudfront.net certificate, which cannot set a minimum TLS version. Needs a custom domain and ACM cert.',
+  );
+
+  // S3
+  ack(c.accessLogsBucket, 'AwsSolutions-S1', 'This is the access log bucket itself.');
+
+  // IAM wildcards that cannot be narrowed further
+  ack(
+    c.uploadUrlFn,
+    'AwsSolutions-IAM5[Resource::<LettersBucket5C5556DC.Arn>/letters/*]',
+    'Keys hold a random upload id, so the role needs the letters/ prefix. The handler adds the caller NGO id to the key.',
+  );
+  ack(
+    c.uploadUrlFn,
+    'AwsSolutions-IAM5[Resource::<LettersBucket5C5556DC.Arn>/thank-you/*]',
+    'Thank-you note originals: random upload id under thank-you/{ngoId}/{wishId}/. The handler checks the caller owns the wish.',
+  );
+  ack(
+    c.rejectWishFn,
+    'AwsSolutions-IAM5[Resource::<LettersBucket5C5556DC.Arn>/letters/*]',
+    'Deletes the original photo of a rejected letter; the key is read from the wish the caller owns.',
+  );
+  ack(
+    c.getNgoWishFn,
+    'AwsSolutions-IAM5[Resource::<LettersBucket5C5556DC.Arn>/letters/*]',
+    'Signs a 5-minute GET URL of the original letter for its owning NGO; the key is read from the wish.',
+  );
+  ack(
+    c.updateStatusFn,
+    'AwsSolutions-IAM5[Resource::<RedactedBucket083B01E6.Arn>/thank-you/*]',
+    'Checks that a thank-you note exists; keys are per wish under thank-you/.',
+  );
+  ack(
+    c.pipelineFn,
+    'AwsSolutions-IAM5[Resource::<LettersBucket5C5556DC.Arn>/letters/*]',
+    'Reads any uploaded letter under letters/; keys are not known in advance.',
+  );
+  ack(
+    c.pipelineFn,
+    'AwsSolutions-IAM5[Resource::<LettersBucket5C5556DC.Arn>/thank-you/*]',
+    'Reads uploaded thank-you notes to redact them; keys are not known in advance.',
+  );
+  ack(
+    c.pipelineFn,
+    'AwsSolutions-IAM5[Resource::<RedactedBucket083B01E6.Arn>/*]',
+    'Writes redacted images; the key layout belongs to the pipeline, which is not written yet.',
+  );
+  ack(
+    c.pipelineFn,
+    'AwsSolutions-IAM5[Resource::*]',
+    'textract:DetectDocumentText, textract:AnalyzeDocument and rekognition:DetectFaces do not support resource-level permissions.',
+  );
+  // Only for a cross-region inference profile id (apac., us., ...): see bedrockModelArns.
+  const crossRegionModel = inferenceProfileModel(c.bedrockModelId);
+  if (crossRegionModel) {
+    ack(
+      c.pipelineFn,
+      `AwsSolutions-IAM5[Resource::arn:<AWS::Partition>:bedrock:*::foundation-model/${crossRegionModel}]`,
+      'A cross-region inference profile may run the model in any region of its geography. Scoped to this one model.',
+    );
   }
 }

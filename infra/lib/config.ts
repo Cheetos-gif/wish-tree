@@ -1,0 +1,118 @@
+/**
+ * Deploy settings read from the environment (.env at the repo root). Pure, so the rules can
+ * be tested without synthesizing a stack.
+ */
+
+export const DEFAULT_REGION = 'ap-south-1';
+export const DEFAULT_STAGE = 'dev';
+
+export interface DeployConfig {
+  /** Short name that keeps two copies of the stack apart in one account (dev, prod, ...). */
+  stage: string;
+  /** Region for everything except Bedrock. */
+  region: string;
+  account?: string;
+  sesSenderEmail: string;
+  budgetAlertEmail: string;
+  frontendOrigin: string;
+  bedrockModelId: string;
+  /** Region the pipeline calls Bedrock in. Defaults to `region`. */
+  bedrockRegion: string;
+  sesSandboxRecipients: string[];
+  pipelineReservedConcurrency?: number;
+  /** Git branch Amplify builds. */
+  amplifyBranch: string;
+}
+
+type Env = Record<string, string | undefined>;
+
+const STAGE_RE = /^[a-z][a-z0-9-]{0,11}$/;
+const REGION_RE = /^[a-z]{2}(-gov)?-[a-z]+-\d$/;
+const ORIGIN_RE = /^https?:\/\/[^\s,*/]+$/;
+
+export function readConfig(env: Env): DeployConfig {
+  const required = (name: string): string => {
+    const v = env[name]?.trim();
+    if (!v) throw new Error(`Missing env var ${name}. See .env.example`);
+    return v;
+  };
+  const optional = (name: string): string | undefined => env[name]?.trim() || undefined;
+
+  const stage = optional('STAGE') ?? DEFAULT_STAGE;
+  if (!STAGE_RE.test(stage)) {
+    throw new Error(
+      'STAGE must be 1-12 lowercase letters, digits or dashes, starting with a letter',
+    );
+  }
+
+  // WISH_TREE_REGION, not AWS_REGION: the CLI profile's region must not move the stack by accident.
+  const region = optional('WISH_TREE_REGION') ?? DEFAULT_REGION;
+  const bedrockRegion = optional('BEDROCK_REGION') ?? region;
+  for (const [name, value] of [
+    ['WISH_TREE_REGION', region],
+    ['BEDROCK_REGION', bedrockRegion],
+  ] as const) {
+    if (!REGION_RE.test(value)) throw new Error(`${name} must be a region like ap-south-1`);
+  }
+
+  // API Gateway and S3 CORS both allow exactly one origin.
+  const frontendOrigin = optional('FRONTEND_ORIGIN') ?? 'http://localhost:5173';
+  if (!ORIGIN_RE.test(frontendOrigin)) {
+    throw new Error('FRONTEND_ORIGIN must be one origin like https://main.xxxx.amplifyapp.com');
+  }
+
+  // Optional cap on concurrent pipeline runs. Leave unset on new accounts (see README).
+  const rc = optional('PIPELINE_RESERVED_CONCURRENCY');
+  const pipelineReservedConcurrency = rc === undefined ? undefined : Number(rc);
+  if (
+    pipelineReservedConcurrency !== undefined &&
+    !(Number.isInteger(pipelineReservedConcurrency) && pipelineReservedConcurrency > 0)
+  ) {
+    throw new Error('PIPELINE_RESERVED_CONCURRENCY must be a positive whole number');
+  }
+
+  return {
+    stage,
+    region,
+    account: optional('CDK_DEFAULT_ACCOUNT'),
+    sesSenderEmail: required('SES_SENDER_EMAIL'),
+    budgetAlertEmail: required('BUDGET_ALERT_EMAIL'),
+    frontendOrigin,
+    bedrockModelId: required('BEDROCK_MODEL_ID'),
+    bedrockRegion,
+    // SES sandbox only: verified demo recipient addresses, comma-separated.
+    sesSandboxRecipients: (optional('SES_SANDBOX_RECIPIENTS') ?? '')
+      .split(',')
+      .map((e) => e.trim())
+      .filter(Boolean),
+    pipelineReservedConcurrency,
+    amplifyBranch: optional('AMPLIFY_BRANCH') ?? 'main',
+  };
+}
+
+/** Stack name for a stage, e.g. WishTree-dev. */
+export const stackName = (stage: string) => `WishTree-${stage}`;
+
+/**
+ * Bedrock model ids with a geography prefix (apac., us., eu., global. ...) are cross-region
+ * inference profiles. A profile can route the call to another region in its geography, so the
+ * pipeline needs the profile plus the underlying model in any region.
+ */
+export function bedrockModelArns(
+  partition: string,
+  account: string,
+  region: string,
+  modelId: string,
+): string[] {
+  const model = inferenceProfileModel(modelId);
+  if (!model) return [`arn:${partition}:bedrock:${region}::foundation-model/${modelId}`];
+  return [
+    `arn:${partition}:bedrock:${region}:${account}:inference-profile/${modelId}`,
+    `arn:${partition}:bedrock:*::foundation-model/${model}`,
+  ];
+}
+
+/** The model behind a cross-region inference profile id, or undefined for a plain model id. */
+export function inferenceProfileModel(modelId: string): string | undefined {
+  return /^(?:us|eu|apac|jp|au|ca|us-gov|global)\.(.+)$/.exec(modelId)?.[1];
+}

@@ -1,0 +1,1101 @@
+openapi: 3.1.0
+info:
+  title: Wish Tree API
+  version: 0.1.0
+  description: |
+    Single source of truth for the Wish Tree REST API. Go types (backend/internal/api) and
+    TypeScript types (shared/src/api) are generated from this file, and the CDK stack builds
+    API Gateway from it (SpecRestApi). After editing, run `npm run gen:api`.
+
+    Conventions
+    - Success bodies use a `data` envelope; lists add `meta` for cursor pagination.
+    - Errors always use the `Error` schema: `{ "error": { "code", "message", "details"? } }`.
+    - Signed-in routes need a Cognito ID token (not the access token) in the `Authorization`
+      header. API Gateway checks the token; each Lambda checks the `cognito:groups` claim
+      (`ngo` or `donor`) and returns 403 for the wrong group. NGO routes also need the
+      `custom:ngoId` claim, which only an admin can set.
+    - New sign-ups join the `donor` group automatically. NGO staff are added to `ngo` by an admin.
+    - API Gateway throttles the whole stage and the claim route harder. Throttled calls get 429.
+    - Public responses never contain the original letter key, the donor id, or any private
+      fields about the child (name, school, address).
+
+    Wish lifecycle: PendingReview -> Open -> Claimed -> GiftReceived -> Delivered, or
+    PendingReview -> Rejected when the NGO turns a letter down. Any other move is rejected
+    with 409.
+
+    Keep this file within the OpenAPI 3.0 feature set (no type arrays, no `const`), because
+    API Gateway imports it as 3.0.
+servers:
+  - url: https://{apiId}.execute-api.ap-south-1.amazonaws.com/prod
+    variables:
+      apiId:
+        default: example
+security:
+  - cognito: []
+tags:
+  - name: system
+  - name: wishes
+  - name: ngo
+  - name: donor
+
+paths:
+  /health:
+    get:
+      operationId: health
+      tags: [system]
+      summary: Liveness check
+      security: []
+      responses:
+        '200':
+          description: Service is up
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+
+  /upload-url:
+    post:
+      operationId: uploadUrl
+      tags: [ngo]
+      summary: Get a presigned POST form for one photo (ngo)
+      description: |
+        Returns a short-lived presigned POST form for one photo in the private bucket. Send a
+        `multipart/form-data` POST to `uploadUrl` with every entry of `fields`, then the file as
+        the last field, named `file`. S3 rejects files over `maxBytes` and any other content type.
+
+        - `purpose: letter` (default): a child's letter. The AI pipeline picks it up and creates
+          a wish in `PendingReview`.
+        - `purpose: thankYou`: a thank-you note for `wishId` (owned by the caller, `Claimed` or
+          `GiftReceived`). The pipeline writes the redacted copy to the public bucket at
+          `thankYouNotePath`; pass that path to `PATCH /wishes/{wishId}/status` with `Delivered`.
+
+        Storage keys of originals are never returned.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UploadUrlRequest'
+      responses:
+        '200':
+          description: Presigned upload form
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadUrlResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /wishes:
+    get:
+      operationId: listWishes
+      tags: [wishes]
+      summary: Public wish board
+      description: |
+        Lists wishes in one status (default `Open`), newest pages via an opaque cursor.
+        `PendingReview` wishes are never listed. Filters: `city` (exact match) and
+        `minPrice` / `maxPrice` (on `giftPrice`, INR; wishes without a price are left out
+        when a price filter is set).
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/StatusQuery'
+        - $ref: '#/components/parameters/CityQuery'
+        - $ref: '#/components/parameters/MinPriceQuery'
+        - $ref: '#/components/parameters/MaxPriceQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - $ref: '#/components/parameters/CursorQuery'
+      responses:
+        '200':
+          description: One page of wishes
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WishPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /wishes/{wishId}:
+    parameters:
+      - $ref: '#/components/parameters/WishId'
+    get:
+      operationId: getWish
+      tags: [wishes]
+      summary: One public wish
+      description: Wishes in `PendingReview` or `Rejected` return 404.
+      security: []
+      responses:
+        '200':
+          description: The wish
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicWishResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /wishes/{wishId}/claim:
+    parameters:
+      - $ref: '#/components/parameters/WishId'
+    post:
+      operationId: claimWish
+      tags: [donor]
+      summary: Claim an open wish (donor)
+      description: |
+        Atomically moves the wish from `Open` to `Claimed` with a conditional write, so two
+        donors can't claim the same wish: the second gets 409. The donor is emailed the NGO
+        drop-off address. Gifts go to the NGO, never to the child. If the NGO has not saved its
+        drop-off address yet, the claim still succeeds with `dropOffAvailable: false` and a
+        `notice`, and no email is sent.
+      responses:
+        '200':
+          description: Claimed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClaimWishResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /wishes/{wishId}/review:
+    parameters:
+      - $ref: '#/components/parameters/WishId'
+    put:
+      operationId: reviewWish
+      tags: [ngo]
+      summary: Edit extracted fields of a wish in review (ngo, owner only)
+      description: Only while the wish is `PendingReview`, and only by the NGO that owns it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewWishRequest'
+      responses:
+        '200':
+          description: Updated wish
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NgoWishResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /wishes/{wishId}/approve:
+    parameters:
+      - $ref: '#/components/parameters/WishId'
+    post:
+      operationId: approveWish
+      tags: [ngo]
+      summary: Publish a reviewed wish (ngo, owner only)
+      description: Moves the wish from `PendingReview` to `Open`. Needs `wishText` and `city`.
+      responses:
+        '200':
+          description: Published wish
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NgoWishResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /wishes/{wishId}/reject:
+    parameters:
+      - $ref: '#/components/parameters/WishId'
+    post:
+      operationId: rejectWish
+      tags: [ngo]
+      summary: Turn down a letter in review (ngo, owner only)
+      description: |
+        Moves the wish from `PendingReview` to `Rejected` (for example an unreadable photo or
+        not a wish). A rejected wish is never public. The original letter photo is deleted
+        from the private bucket.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RejectWishRequest'
+      responses:
+        '200':
+          description: Rejected wish
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NgoWishResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /wishes/{wishId}/status:
+    parameters:
+      - $ref: '#/components/parameters/WishId'
+    patch:
+      operationId: updateStatus
+      tags: [ngo]
+      summary: Record gift progress (ngo, owner only)
+      description: |
+        `Claimed` -> `GiftReceived` -> `Delivered`. On `Delivered` the donor gets a thank-you
+        email. `thankYouNotePath` (only with `Delivered`) is the path returned by
+        `POST /upload-url` with `purpose: thankYou`; the email links the redacted copy through
+        CloudFront. If the redacted copy isn't ready yet, the call fails with 409 and error code
+        `note_not_ready` and nothing changes: retry later, or send `Delivered` without the note.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateStatusRequest'
+      responses:
+        '200':
+          description: Updated wish
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UpdateStatusResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /ngo/profile:
+    get:
+      operationId: getNgoProfile
+      tags: [ngo]
+      summary: The caller's NGO profile (ngo)
+      description: |
+        Name, city and drop-off address of the NGO in the caller's `custom:ngoId` claim.
+        Returns 404 until the NGO saves a profile.
+      responses:
+        '200':
+          description: The NGO profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NgoProfileResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    put:
+      operationId: putNgoProfile
+      tags: [ngo]
+      summary: Create or update the caller's NGO profile (ngo)
+      description: |
+        Sets the name, city and drop-off address that donors are sent after a claim. When the
+        address is new or changed, donors of `Claimed` wishes are emailed the new drop-off
+        address (up to 50 per save); `notifiedDonors` counts the emails sent.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NgoProfileInput'
+      responses:
+        '200':
+          description: The saved profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NgoProfileSaveResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /ngo/wishes:
+    get:
+      operationId: listNgoWishes
+      tags: [ngo]
+      summary: The caller's NGO wishes, by status (ngo)
+      description: |
+        Wishes of the NGO in the caller's `custom:ngoId` claim, for the review queue
+        (`status=PendingReview`) and the dashboard. Without `status`, every status is listed,
+        grouped by status.
+      parameters:
+        - $ref: '#/components/parameters/NgoStatusQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - $ref: '#/components/parameters/CursorQuery'
+      responses:
+        '200':
+          description: One page of the NGO's wishes
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NgoWishPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /ngo/wishes/{wishId}:
+    parameters:
+      - $ref: '#/components/parameters/WishId'
+    get:
+      operationId: getNgoWish
+      tags: [ngo]
+      summary: One of the caller's NGO wishes, any status (ngo, owner only)
+      description: |
+        For the review screen. Adds `originalLetterUrl`, a presigned GET URL of the original
+        letter photo that expires after 5 minutes, so staff can check the redacted card against
+        the letter. Absent once the original is deleted (rejected wishes).
+      responses:
+        '200':
+          description: The wish
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NgoWishResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /me/wishes:
+    get:
+      operationId: listMyWishes
+      tags: [donor]
+      summary: Wishes the caller claimed, newest first (donor)
+      parameters:
+        - $ref: '#/components/parameters/LimitQuery'
+        - $ref: '#/components/parameters/CursorQuery'
+      responses:
+        '200':
+          description: One page of the donor's wishes
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DonorWishPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /me/wishes/{wishId}:
+    parameters:
+      - $ref: '#/components/parameters/WishId'
+    get:
+      operationId: getMyWish
+      tags: [donor]
+      summary: One wish the caller claimed, with progress and drop-off (donor)
+      description: Returns 404 unless the caller claimed this wish.
+      responses:
+        '200':
+          description: The wish
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DonorWishResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  securitySchemes:
+    cognito:
+      type: apiKey
+      in: header
+      name: Authorization
+      description: Cognito user pool ID token (groups `ngo` or `donor`).
+
+  parameters:
+    WishId:
+      name: wishId
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9_-]{1,64}$'
+    NgoStatusQuery:
+      name: status
+      in: query
+      required: false
+      description: Only wishes in this status. Omit for all.
+      schema:
+        $ref: '#/components/schemas/WishStatus'
+    StatusQuery:
+      name: status
+      in: query
+      required: false
+      description: Defaults to `Open`. `PendingReview` is not public.
+      schema:
+        $ref: '#/components/schemas/PublicWishStatus'
+    CityQuery:
+      name: city
+      in: query
+      required: false
+      description: |
+        Exact match after tidying: trimmed, single spaces, each word capitalized
+        (`new delhi` finds `New Delhi`). Cities are tidied the same way on review and approve.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 100
+    MinPriceQuery:
+      name: minPrice
+      in: query
+      required: false
+      schema:
+        type: number
+        format: double
+        minimum: 0
+    MaxPriceQuery:
+      name: maxPrice
+      in: query
+      required: false
+      schema:
+        type: number
+        format: double
+        minimum: 0
+    LimitQuery:
+      name: limit
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 50
+        default: 20
+    CursorQuery:
+      name: cursor
+      in: query
+      required: false
+      description: '`meta.nextCursor` from the previous page. Opaque.'
+      schema:
+        type: string
+        maxLength: 1024
+
+  responses:
+    BadRequest:
+      description: Invalid input
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: Missing or invalid token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: Wrong Cognito group, or the wish belongs to another NGO
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: No such wish, or no NGO profile yet
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Conflict:
+      description: Invalid status transition, or the wish changed (for example already claimed)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    TooManyRequests:
+      description: Throttled by API Gateway. Retry after a short wait.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    InternalError:
+      description: Unexpected error (details are only logged)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+  schemas:
+    WishStatus:
+      type: string
+      description: Must stay identical to `WishStatus` in shared/src/status.ts.
+      enum: [PendingReview, Open, Claimed, GiftReceived, Delivered, Rejected]
+
+    PublicWishStatus:
+      type: string
+      description: Statuses visible on the public board.
+      enum: [Open, Claimed, GiftReceived, Delivered]
+
+    NgoStatusUpdate:
+      type: string
+      description: Statuses an NGO sets through `PATCH /wishes/{wishId}/status`.
+      enum: [GiftReceived, Delivered]
+
+    Health:
+      type: object
+      required: [status, service, time]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+        service:
+          type: string
+        time:
+          type: string
+          format: date-time
+
+    PublicWish:
+      type: object
+      description: Allowlisted public fields. Nothing private about the child or the donor.
+      required: [wishId, status, city, wishText, createdAt, updatedAt]
+      properties:
+        wishId:
+          type: string
+        status:
+          $ref: '#/components/schemas/WishStatus'
+        city:
+          type: string
+        wishText:
+          type: string
+          description: Wish text with names redacted.
+        childAge:
+          type: integer
+          minimum: 0
+          maximum: 18
+        giftIdea:
+          type: string
+        giftPrice:
+          type: number
+          format: double
+          minimum: 0
+          description: Estimated gift price in INR.
+        redactedImageUrl:
+          type: string
+          format: uri
+          description: CloudFront URL of the face-blurred, redacted letter image.
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    NgoWish:
+      type: object
+      description: The owning NGO's view. Still never includes the original letter key.
+      required: [wishId, ngoId, status, city, wishText, createdAt, updatedAt]
+      properties:
+        wishId:
+          type: string
+        ngoId:
+          type: string
+        status:
+          $ref: '#/components/schemas/WishStatus'
+        city:
+          type: string
+        wishText:
+          type: string
+        childAge:
+          type: integer
+          minimum: 0
+          maximum: 18
+        giftIdea:
+          type: string
+        giftPrice:
+          type: number
+          format: double
+          minimum: 0
+        redactedImageUrl:
+          type: string
+          format: uri
+        thankYouNoteUrl:
+          type: string
+          format: uri
+        originalLetterUrl:
+          type: string
+          format: uri
+          description: |
+            Only from `GET /ngo/wishes/{wishId}`. Presigned URL of the original letter photo,
+            valid for 5 minutes. Never cache or share it.
+        rejectReason:
+          $ref: '#/components/schemas/RejectReason'
+        claimed:
+          type: boolean
+          description: True once a donor has claimed the wish. The donor's identity is not shared.
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        claimedAt:
+          type: string
+          format: date-time
+        giftReceivedAt:
+          type: string
+          format: date-time
+        deliveredAt:
+          type: string
+          format: date-time
+
+    PageMeta:
+      type: object
+      required: [hasNext]
+      properties:
+        hasNext:
+          type: boolean
+        nextCursor:
+          type: string
+          description: Pass as `cursor` to get the next page. Absent on the last page.
+
+    WishPage:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublicWish'
+        meta:
+          $ref: '#/components/schemas/PageMeta'
+
+    PublicWishResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/PublicWish'
+
+    NgoWishResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/NgoWish'
+
+    UploadUrlRequest:
+      type: object
+      required: [contentType]
+      additionalProperties: false
+      properties:
+        contentType:
+          type: string
+          description: The AI services read only JPEG and PNG.
+          enum: [image/jpeg, image/png]
+        purpose:
+          $ref: '#/components/schemas/UploadPurpose'
+        wishId:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{1,64}$'
+          description: 'Required with `purpose: thankYou`, not allowed otherwise.'
+
+    UploadPurpose:
+      type: string
+      description: What the photo is. Defaults to `letter`.
+      enum: [letter, thankYou]
+
+    UploadUrl:
+      type: object
+      required: [uploadId, uploadUrl, method, fields, maxBytes, expiresIn]
+      properties:
+        uploadId:
+          type: string
+          description: Random id of this upload (not the storage key).
+        uploadUrl:
+          type: string
+          format: uri
+        method:
+          type: string
+          enum: [POST]
+        fields:
+          type: object
+          description: Form fields to send before the file, in any order.
+          additionalProperties:
+            type: string
+        maxBytes:
+          type: integer
+          description: Largest file S3 accepts.
+        expiresIn:
+          type: integer
+          description: Seconds until the form expires.
+        thankYouNotePath:
+          type: string
+          description: |
+            Only with `purpose: thankYou`. Where the redacted note will appear; pass it to
+            `PATCH /wishes/{wishId}/status`.
+
+    UploadUrlResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/UploadUrl'
+
+    DropOff:
+      type: object
+      description: Where the donor sends the gift. Always the NGO, never the child.
+      required: [ngoName, city, address]
+      properties:
+        ngoName:
+          type: string
+        city:
+          type: string
+        address:
+          type: string
+
+    ClaimResult:
+      type: object
+      required: [wish, emailSent, dropOffAvailable]
+      properties:
+        wish:
+          $ref: '#/components/schemas/PublicWish'
+        dropOff:
+          $ref: '#/components/schemas/DropOff'
+        dropOffAvailable:
+          type: boolean
+          description: |
+            False when the NGO has not saved its drop-off address yet. The claim still stands,
+            `dropOff` is absent, no email is sent and `notice` tells the donor what happens next.
+        notice:
+          type: string
+          description: Message for the donor when the claim needs a follow-up.
+        emailSent:
+          type: boolean
+          description: False if the confirmation email was not sent. The claim still stands.
+
+    ClaimWishResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/ClaimResult'
+
+    NgoProfile:
+      type: object
+      required: [ngoId, name, city, address]
+      properties:
+        ngoId:
+          type: string
+        name:
+          type: string
+        city:
+          type: string
+        address:
+          type: string
+          description: Drop-off address donors are sent after a claim.
+        updatedAt:
+          type: string
+          format: date-time
+
+    NgoProfileInput:
+      type: object
+      required: [name, city, address]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        city:
+          type: string
+          minLength: 1
+          maxLength: 100
+        address:
+          type: string
+          minLength: 1
+          maxLength: 500
+
+    NgoProfileResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/NgoProfile'
+
+    NgoProfileSaveResponse:
+      type: object
+      required: [data, notifiedDonors]
+      properties:
+        data:
+          $ref: '#/components/schemas/NgoProfile'
+        notifiedDonors:
+          type: integer
+          minimum: 0
+          description: Donors emailed the new drop-off address by this save.
+
+    DonorWish:
+      type: object
+      description: A wish the caller claimed. Public fields plus progress; never the child's details.
+      required: [wishId, status, city, wishText, createdAt, updatedAt, claimedAt]
+      properties:
+        wishId:
+          type: string
+        status:
+          $ref: '#/components/schemas/WishStatus'
+        city:
+          type: string
+        wishText:
+          type: string
+        childAge:
+          type: integer
+          minimum: 0
+          maximum: 18
+        giftIdea:
+          type: string
+        giftPrice:
+          type: number
+          format: double
+          minimum: 0
+        redactedImageUrl:
+          type: string
+          format: uri
+        thankYouNoteUrl:
+          type: string
+          format: uri
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        claimedAt:
+          type: string
+          format: date-time
+        giftReceivedAt:
+          type: string
+          format: date-time
+        deliveredAt:
+          type: string
+          format: date-time
+        dropOff:
+          $ref: '#/components/schemas/DropOff'
+
+    DonorWishPage:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/DonorWish'
+        meta:
+          $ref: '#/components/schemas/PageMeta'
+
+    DonorWishResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/DonorWish'
+
+    RejectReason:
+      type: string
+      description: Why the NGO turned the letter down.
+      enum: [unreadable, notAWish, unsafe, duplicate, other]
+
+    RejectWishRequest:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      properties:
+        reason:
+          $ref: '#/components/schemas/RejectReason'
+
+    NgoWishPage:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/NgoWish'
+        meta:
+          $ref: '#/components/schemas/PageMeta'
+
+    ReviewWishRequest:
+      type: object
+      description: Fields to change. At least one is required.
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        wishText:
+          type: string
+          minLength: 1
+          maxLength: 2000
+        city:
+          type: string
+          minLength: 1
+          maxLength: 100
+        childAge:
+          type: integer
+          minimum: 0
+          maximum: 18
+        giftIdea:
+          type: string
+          minLength: 1
+          maxLength: 200
+        giftPrice:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 1000000
+
+    UpdateStatusRequest:
+      type: object
+      required: [status]
+      additionalProperties: false
+      properties:
+        status:
+          $ref: '#/components/schemas/NgoStatusUpdate'
+        thankYouNotePath:
+          type: string
+          maxLength: 200
+          pattern: '^thank-you/[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_-]{1,64}\.(jpg|jpeg|png)$'
+          description: '`thankYouNotePath` from `POST /upload-url`. Only with Delivered.'
+
+    StatusResult:
+      type: object
+      required: [wish]
+      properties:
+        wish:
+          $ref: '#/components/schemas/NgoWish'
+        emailSent:
+          type: boolean
+          description: Only on Delivered. False if the thank-you email could not be sent.
+
+    UpdateStatusResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/StatusResult'
+
+    ErrorCode:
+      type: string
+      enum:
+        - validation_error
+        - unauthorized
+        - forbidden
+        - not_found
+        - conflict
+        - note_not_ready
+        - too_many_requests
+        - internal_error
+
+    FieldError:
+      type: object
+      required: [field, message]
+      properties:
+        field:
+          type: string
+        message:
+          type: string
+
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          $ref: '#/components/schemas/ErrorBody'
+
+    ErrorBody:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          $ref: '#/components/schemas/ErrorCode'
+        message:
+          type: string
+        details:
+          type: array
+          items:
+            $ref: '#/components/schemas/FieldError'

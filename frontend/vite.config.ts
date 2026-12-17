@@ -5,4 +5,7 @@ import react from '@vitejs/plugin-react';
 export default defineConfig({
   plugins: [react()],
   envDir: '..',
+  // amazon-cognito-identity-js expects Node's `global`.
+  define: { global: 'globalThis' },
+  build: { sourcemap: false },
 });
