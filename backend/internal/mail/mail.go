@@ -49,7 +49,7 @@ func (s *Sender) Send(ctx context.Context, m Message) error {
 		},
 	})
 	if err != nil {
-		return fmt.Errorf("ses send %q: %w", m.Subject, err)
+		return fmt.Errorf("ses send: %w", err) // no subject or recipient: personal data
 	}
 	return nil
 }

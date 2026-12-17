@@ -15,15 +15,19 @@ import (
 
 	"github.com/Cheetos-gif/wish-tree/backend/internal/config"
 	"github.com/Cheetos-gif/wish-tree/backend/internal/handler"
+	"github.com/Cheetos-gif/wish-tree/backend/internal/logging"
 	"github.com/Cheetos-gif/wish-tree/backend/internal/mail"
 	"github.com/Cheetos-gif/wish-tree/backend/internal/store"
 	"github.com/Cheetos-gif/wish-tree/backend/internal/web"
 	"github.com/Cheetos-gif/wish-tree/backend/internal/wish"
 )
 
-// Logger is the JSON logger used by every Lambda.
+// Logger is the JSON logger used by every Lambda. It redacts personal data and is also
+// set as the default logger, so nothing logs around it.
 func Logger() *slog.Logger {
-	return slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	l := logging.New(os.Stdout)
+	slog.SetDefault(l)
+	return l
 }
 
 // New builds the handlers with real AWS clients.
