@@ -1,0 +1,39 @@
+{
+  "NGOs": [
+    {
+      "PutRequest": {
+        "Item": {
+          "ngoId": { "S": "demo-ngo-1" },
+          "name": { "S": "Demo Shelter One (sample data)" },
+          "city": { "S": "Siliguri" },
+          "address": { "S": "Demo drop-off desk, 1 Sample Road, Siliguri (not a real address)" },
+          "contactEmail": { "S": "demo-ngo-1@example.org" },
+          "createdAt": { "S": "2026-12-17T00:00:00Z" }
+        }
+      }
+    },
+    {
+      "PutRequest": {
+        "Item": {
+          "ngoId": { "S": "demo-ngo-2" },
+          "name": { "S": "Demo Children's Home Two (sample data)" },
+          "city": { "S": "Kolkata" },
+          "address": { "S": "Demo gate 2, 2 Example Lane, Kolkata (not a real address)" },
+          "contactEmail": { "S": "demo-ngo-2@example.org" },
+          "createdAt": { "S": "2026-12-17T00:00:00Z" }
+        }
+      }
+    },
+    {
+      "PutRequest": {
+        "Item": {
+          "ngoId": { "S": "demo-ngo-3" },
+          "name": { "S": "Demo Learning Centre Three (sample data, no address yet)" },
+          "city": { "S": "Bengaluru" },
+          "contactEmail": { "S": "demo-ngo-3@example.org" },
+          "createdAt": { "S": "2026-12-17T00:00:00Z" }
+        }
+      }
+    }
+  ]
+}
