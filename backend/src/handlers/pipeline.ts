@@ -6,5 +6,8 @@ import type { S3Handler } from 'aws-lambda';
 //   3. Rekognition: blur faces, write the redacted image to the public bucket.
 //   4. Put a Wish item in DynamoDB with status PendingReview.
 export const handler: S3Handler = async (event) => {
-  console.log('pipeline: not implemented', JSON.stringify(event.Records.map((r) => r.s3.object.key)));
+  console.log(
+    'pipeline: not implemented',
+    JSON.stringify(event.Records.map((r) => r.s3.object.key)),
+  );
 };
