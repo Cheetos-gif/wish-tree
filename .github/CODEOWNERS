@@ -1,0 +1,31 @@
+# Code owners. GitHub asks these people to review a pull request that touches
+# their paths. The last matching rule wins, so the specific rules are below the
+# general one. Everyone listed must have write access, or GitHub skips the rule.
+#
+# Who owns what:
+#   @Cheetos-gif      frontend
+#   @upayanmazumder   backend and infra
+#   @swayam5342       backend and infra
+#   @RK-NerdyBirdy    AI pipeline
+
+# Anything not matched below.
+*                           @Cheetos-gif @upayanmazumder @swayam5342
+
+# Frontend.
+/frontend/                  @Cheetos-gif
+/amplify.yml                @Cheetos-gif @upayanmazumder @swayam5342
+
+# Backend and infra.
+/backend/                   @upayanmazumder @swayam5342
+/infra/                     @upayanmazumder @swayam5342
+/openapi/                   @upayanmazumder @swayam5342
+/scripts/                   @upayanmazumder @swayam5342
+/shared/                    @upayanmazumder @swayam5342
+/.github/                   @upayanmazumder @swayam5342
+
+# AI pipeline.
+/backend/src/handlers/      @RK-NerdyBirdy
+
+# The API contract and the shared types change both sides, so both review them.
+/openapi/openapi.yaml       @upayanmazumder @swayam5342 @Cheetos-gif
+/shared/src/status.ts       @upayanmazumder @swayam5342 @Cheetos-gif

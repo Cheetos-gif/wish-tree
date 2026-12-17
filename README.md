@@ -128,6 +128,24 @@ How it is built:
 | `infra/`                                                 | AWS CDK app (`bin/`), the stack, settings and security headers (`lib/`)                        |
 | `amplify.yml`                                            | Amplify Hosting build for the monorepo                                                         |
 | `eslint.config.mjs`, `.prettierrc`, `tsconfig.base.json` | shared tooling config                                                                          |
+| `.github/`                                               | `CODEOWNERS` (who reviews what) and the `check.yml` pull request workflow                      |
+| `AGENTS.md`                                              | Rules for AI coding agents: golden rules, checks, conventions                                  |
+
+## Who owns what
+
+`.github/CODEOWNERS` is the source of truth. GitHub asks the owner of a path to review every pull request that touches it.
+
+| Area              | Paths                                                               | Owner                        |
+| ----------------- | ------------------------------------------------------------------- | ---------------------------- |
+| Frontend          | `frontend/`, `amplify.yml`                                          | @Cheetos-gif                 |
+| Backend and infra | `backend/`, `infra/`, `openapi/`, `scripts/`, `shared/`, `.github/` | @upayanmazumder, @swayam5342 |
+| AI pipeline       | `backend/src/handlers/`                                             | @RK-NerdyBirdy               |
+
+`openapi/openapi.yaml` and `shared/src/status.ts` change both sides, so the frontend and the backend owners both review them.
+
+Work in your own area. A change outside it adds a required reviewer, which is fine when the change needs it.
+
+Issues carry a severity label (`P0-blocker` to `P3-low`) and one `area:` label, so you can filter the list to your own work. AI coding agents: read [`AGENTS.md`](AGENTS.md).
 
 ## Local setup
 
