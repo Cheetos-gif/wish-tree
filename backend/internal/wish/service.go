@@ -21,6 +21,7 @@ const (
 	attrDeliveredAt    = "deliveredAt"
 	attrThankYouNote   = "thankYouNoteUrl"
 	attrRejectReason   = "rejectReason"
+	attrRedactedImage  = "redactedImageUrl"
 )
 
 // Update is one conditional write: it only applies while the wish is in From (and, when
@@ -32,6 +33,7 @@ type Update struct {
 	OwnerNGOID string // empty: no ownership condition
 	UpdatedAt  string // ISO 8601, written to updatedAt
 	Set        map[string]any
+	Remove     []string // attribute names to delete
 }
 
 // ListQuery selects one page of the public board.
@@ -69,9 +71,11 @@ type Mailer interface {
 	Send(ctx context.Context, m mail.Message) error
 }
 
-// Objects checks the redacted (public, CloudFront) bucket.
+// Objects reaches the redacted (public, CloudFront) bucket.
 type Objects interface {
 	Exists(ctx context.Context, key string) (bool, error)
+	// Delete removes key. Deleting a missing key is not an error.
+	Delete(ctx context.Context, key string) error
 }
 
 // Letters reaches the original letter photos in the private bucket.
@@ -368,8 +372,9 @@ func (s *Service) Approve(ctx context.Context, wishID, ngoID string) (*Wish, err
 	return updated, nil
 }
 
-// Reject turns down a letter in review: PendingReview -> Rejected. The original photo is
-// then deleted; a failed delete is logged and does not undo the rejection.
+// Reject turns down a letter in review: PendingReview -> Rejected. The original photo and
+// the public redacted image are then deleted; a failed delete is logged and does not undo
+// the rejection.
 func (s *Service) Reject(ctx context.Context, wishID, ngoID string, reason api.RejectReason) (*Wish, error) {
 	if !reason.Valid() {
 		return nil, Invalid("reason", "must be unreadable, notAWish, unsafe, duplicate or other")
@@ -381,12 +386,22 @@ func (s *Service) Reject(ctx context.Context, wishID, ngoID string, reason api.R
 	if !CanTransition(w.Status, Rejected) {
 		return nil, fmt.Errorf("reject wish %s: %w", wishID, Conflictf("only wishes in PendingReview can be rejected; this one is %s", w.Status))
 	}
-	updated, err := s.store.UpdateWish(ctx, Update{
+	up := Update{
 		WishID: wishID, From: PendingReview, To: Rejected, OwnerNGOID: ngoID, UpdatedAt: s.timestamp(),
 		Set: map[string]any{attrRejectReason: string(reason)},
-	})
+	}
+	if w.RedactedImageURL != nil {
+		up.Remove = []string{attrRedactedImage}
+	}
+	updated, err := s.store.UpdateWish(ctx, up)
 	if err != nil {
 		return nil, fmt.Errorf("reject wish %s: %w", wishID, err)
+	}
+	if key, ok := s.redactedKey(w.RedactedImageURL); ok && s.notes != nil {
+		if err := s.notes.Delete(ctx, key); err != nil {
+			// The URL is gone from the item, so the key in this log is the only way to clean up.
+			s.log.ErrorContext(ctx, "delete rejected redacted image", "wishId", wishID, "key", key, "err", err)
+		}
 	}
 	if s.letters != nil && w.OriginalImageKey != "" {
 		if err := s.letters.Delete(ctx, w.OriginalImageKey); err != nil {
@@ -394,6 +409,16 @@ func (s *Service) Reject(ctx context.Context, wishID, ngoID string, reason api.R
 		}
 	}
 	return updated, nil
+}
+
+// redactedKey is the redacted-bucket key behind a CDN URL. URLs on any other host are
+// not ours to delete.
+func (s *Service) redactedKey(u *string) (string, bool) {
+	if u == nil || s.cdnURL == "" {
+		return "", false
+	}
+	key, ok := strings.CutPrefix(*u, s.cdnURL+"/")
+	return key, ok && key != ""
 }
 
 // NGOWish returns one wish the NGO owns, in any status, with a short-lived URL of the

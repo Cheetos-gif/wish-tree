@@ -131,6 +131,9 @@ func (s *Store) UpdateWish(ctx context.Context, u wish.Update) (*wish.Wish, erro
 	for name, value := range u.Set {
 		update = update.Set(expression.Name(name), expression.Value(value))
 	}
+	for _, name := range u.Remove {
+		update = update.Remove(expression.Name(name))
+	}
 	cond := expression.AttributeExists(expression.Name("wishId")).
 		And(expression.Name("status").Equal(expression.Value(u.From)))
 	if u.OwnerNGOID != "" {
@@ -403,9 +406,10 @@ func (s *Store) SaveNGOProfile(ctx context.Context, n wish.NGO) (*wish.NGO, erro
 	return &out, nil
 }
 
-// S3 is the part of *s3.Client used to check the redacted bucket.
+// S3 is the part of *s3.Client used on the redacted bucket.
 type S3 interface {
 	HeadObject(ctx context.Context, in *s3.HeadObjectInput, optFns ...func(*s3.Options)) (*s3.HeadObjectOutput, error)
+	DeleteObject(ctx context.Context, in *s3.DeleteObjectInput, optFns ...func(*s3.Options)) (*s3.DeleteObjectOutput, error)
 }
 
 // Objects implements wish.Objects for one bucket.
@@ -430,6 +434,14 @@ func (o *Objects) Exists(ctx context.Context, key string) (bool, error) {
 		return false, nil
 	}
 	return false, fmt.Errorf("head %s: %w", key, err)
+}
+
+// Delete removes key. S3 reports success for a missing key too.
+func (o *Objects) Delete(ctx context.Context, key string) error {
+	if _, err := o.s3.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String(o.bucket), Key: aws.String(key)}); err != nil {
+		return fmt.Errorf("delete %s: %w", key, err)
+	}
+	return nil
 }
 
 // LettersS3 is the part of *s3.Client used on the private letters bucket.

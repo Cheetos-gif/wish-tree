@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -15,24 +16,46 @@ import (
 )
 
 func TestRejectWishDeletesLetterAndHidesIt(t *testing.T) {
+	const redactedKey = "wishes/w1.jpg"
 	tests := []struct {
-		name      string
-		deleteErr error
+		name        string
+		imageURL    string
+		deleteErr   error
+		wantRemoved []string // keys deleted from the redacted bucket
 	}{
-		{"letter deleted", nil},
-		{"delete fails, rejection stands", errors.New("s3 down")},
+		{"letter and redacted image deleted", cdn + "/" + redactedKey, nil, []string{redactedKey}},
+		{"delete fails, rejection stands", cdn + "/" + redactedKey, errors.New("s3 down"), nil},
+		{"image on another host is left alone", "https://elsewhere.example.net/" + redactedKey, nil, nil},
+		{"lookalike host is left alone", cdn + ".evil.example/" + redactedKey, nil, nil},
+		{"no redacted image", "", nil, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newEnv(t)
 			e.letters.deleteErr = tt.deleteErr
-			e.seedWish("w1", wish.PendingReview)
+			e.s3.deleteErr = tt.deleteErr
+			e.seedWish("w1", wish.PendingReview, func(item map[string]any) {
+				if tt.imageURL == "" {
+					delete(item, "redactedImageUrl")
+				} else {
+					item["redactedImageUrl"] = tt.imageURL
+				}
+			})
 			res := call(t, e.api.RejectWish, with(ngoReq(ngoA), "w1", `{"reason":"notAWish"}`))
 			if res.StatusCode != http.StatusOK || !strings.Contains(res.Body, `"rejectReason":"notAWish"`) {
 				t.Fatalf("reject: %d %s", res.StatusCode, res.Body)
 			}
 			if tt.deleteErr == nil && (len(e.letters.deleted) != 1 || e.letters.deleted[0] != secretKey) {
 				t.Errorf("deleted = %v", e.letters.deleted)
+			}
+			if !reflect.DeepEqual(e.s3.deleted, tt.wantRemoved) {
+				t.Errorf("redacted deleted = %v, want %v", e.s3.deleted, tt.wantRemoved)
+			}
+			if _, ok := e.db.item("Wishes", "w1")["redactedImageUrl"]; ok {
+				t.Error("rejected wish still has redactedImageUrl")
+			}
+			if strings.Contains(res.Body, "redactedImageUrl") {
+				t.Error("response still carries redactedImageUrl")
 			}
 			if strings.Contains(res.Body, secretKey) {
 				t.Error("response leaks the letter key")

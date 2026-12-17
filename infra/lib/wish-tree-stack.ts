@@ -391,6 +391,8 @@ export class WishTreeStack extends Stack {
     allow(rejectWishFn, ['dynamodb:GetItem', 'dynamodb:UpdateItem'], [wishesTable.tableArn]);
     // A rejected letter's original photo is deleted.
     allow(rejectWishFn, ['s3:DeleteObject'], [lettersBucket.arnForObjects('letters/*')]);
+    // ...and its public redacted image, under the wishes/ prefix the pipeline writes to.
+    allow(rejectWishFn, ['s3:DeleteObject'], [redactedBucket.arnForObjects('wishes/*')]);
     allow(getNgoWishFn, ['dynamodb:GetItem'], [wishesTable.tableArn]);
     // Presigned GET of the original letter for the review screen.
     allow(getNgoWishFn, ['s3:GetObject'], [lettersBucket.arnForObjects('letters/*')]);
@@ -694,6 +696,11 @@ function acceptNagFindings(
     c.rejectWishFn,
     'AwsSolutions-IAM5[Resource::<LettersBucket5C5556DC.Arn>/letters/*]',
     'Deletes the original photo of a rejected letter; the key is read from the wish the caller owns.',
+  );
+  ack(
+    c.rejectWishFn,
+    'AwsSolutions-IAM5[Resource::<RedactedBucket083B01E6.Arn>/wishes/*]',
+    'Deletes the public redacted image of a rejected letter; the key is read from the wish the caller owns.',
   );
   ack(
     c.getNgoWishFn,

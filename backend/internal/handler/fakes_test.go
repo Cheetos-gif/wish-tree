@@ -129,14 +129,22 @@ func (f *fakeDynamo) UpdateItem(_ context.Context, in *dynamodb.UpdateItemInput,
 	if in.ConditionExpression != nil && !checkCondition(*in.ConditionExpression, current, in.ExpressionAttributeNames, in.ExpressionAttributeValues) {
 		return nil, &types.ConditionalCheckFailedException{Message: strPtr("condition failed")}
 	}
-	if strings.Contains(*in.UpdateExpression, "REMOVE") {
-		return nil, errors.New("fake: REMOVE not supported")
-	}
+	// The builder writes one clause per line: "REMOVE #a, #b" and "SET #c = :c, ...".
+	var setExpr string
 	next := make(map[string]types.AttributeValue, len(current))
 	for k, v := range current {
 		next[k] = v
 	}
-	for _, m := range reAssign.FindAllStringSubmatch(*in.UpdateExpression, -1) {
+	for _, clause := range strings.Split(*in.UpdateExpression, "\n") {
+		if names, ok := strings.CutPrefix(strings.TrimSpace(clause), "REMOVE "); ok {
+			for _, name := range strings.Split(names, ",") {
+				delete(next, in.ExpressionAttributeNames[strings.TrimSpace(name)])
+			}
+			continue
+		}
+		setExpr += clause + "\n"
+	}
+	for _, m := range reAssign.FindAllStringSubmatch(setExpr, -1) {
 		next[in.ExpressionAttributeNames[m[1]]] = in.ExpressionAttributeValues[m[2]]
 	}
 	// "#n = if_not_exists(#n, :v)" only sets a missing attribute.
@@ -196,8 +204,23 @@ func (f *fakeSES) lastText() string {
 	return *f.sent[len(f.sent)-1].Content.Simple.Body.Text.Data
 }
 
-// fakeS3 answers HeadObject for the redacted bucket.
-type fakeS3 struct{ keys map[string]bool }
+// fakeS3 is the redacted bucket: HeadObject and deletes.
+type fakeS3 struct {
+	keys      map[string]bool
+	mu        sync.Mutex
+	deleted   []string
+	deleteErr error
+}
+
+func (f *fakeS3) DeleteObject(_ context.Context, in *s3.DeleteObjectInput, _ ...func(*s3.Options)) (*s3.DeleteObjectOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.deleteErr != nil {
+		return nil, f.deleteErr
+	}
+	f.deleted = append(f.deleted, *in.Key)
+	return &s3.DeleteObjectOutput{}, nil
+}
 
 func (f *fakeS3) HeadObject(_ context.Context, in *s3.HeadObjectInput, _ ...func(*s3.Options)) (*s3.HeadObjectOutput, error) {
 	if f.keys[*in.Key] {
