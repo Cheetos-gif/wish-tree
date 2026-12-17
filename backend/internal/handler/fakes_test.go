@@ -1,0 +1,206 @@
+package handler_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"reflect"
+	"regexp"
+	"strings"
+	"sync"
+
+	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
+	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/attributevalue"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/aws-sdk-go-v2/service/sesv2"
+)
+
+// fakeDynamo is an in-memory DynamoDB good enough for the expressions the store builds:
+// "SET #a = :a, ..." updates and conditions made of attribute_exists / attribute_not_exists
+// and equality checks. Overrides let a test inject errors or canned query pages.
+type fakeDynamo struct {
+	mu     sync.Mutex
+	tables map[string]map[string]map[string]types.AttributeValue // table -> key -> item
+
+	updateErr error // returned by UpdateItem instead of applying it
+	queryFn   func(*dynamodb.QueryInput) (*dynamodb.QueryOutput, error)
+	queries   []*dynamodb.QueryInput
+}
+
+var tableKeys = map[string]string{"Wishes": "wishId", "NGOs": "ngoId", "Donors": "donorId"}
+
+func newFakeDynamo() *fakeDynamo {
+	return &fakeDynamo{tables: map[string]map[string]map[string]types.AttributeValue{
+		"Wishes": {}, "NGOs": {}, "Donors": {},
+	}}
+}
+
+// put stores any struct or map as an item.
+func (f *fakeDynamo) put(table string, v any) {
+	item, err := attributevalue.MarshalMap(v)
+	if err != nil {
+		panic(err)
+	}
+	key := item[tableKeys[table]].(*types.AttributeValueMemberS).Value
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.tables[table][key] = item
+}
+
+func (f *fakeDynamo) item(table, key string) map[string]types.AttributeValue {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.tables[table][key]
+}
+
+func keyOf(table string, key map[string]types.AttributeValue) string {
+	return key[tableKeys[table]].(*types.AttributeValueMemberS).Value
+}
+
+func (f *fakeDynamo) GetItem(_ context.Context, in *dynamodb.GetItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.GetItemOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return &dynamodb.GetItemOutput{Item: f.tables[*in.TableName][keyOf(*in.TableName, in.Key)]}, nil
+}
+
+var (
+	reAssign    = regexp.MustCompile(`(#\d+) = (:\d+)`)
+	reExists    = regexp.MustCompile(`attribute_exists \((#?\w+)\)`)
+	reNotExists = regexp.MustCompile(`attribute_not_exists\s*\(\s*(#?\w+)\s*\)`)
+)
+
+func resolveName(n string, names map[string]string) string {
+	if strings.HasPrefix(n, "#") {
+		return names[n]
+	}
+	return n
+}
+
+func checkCondition(cond string, item map[string]types.AttributeValue, names map[string]string, values map[string]types.AttributeValue) bool {
+	for _, m := range reExists.FindAllStringSubmatch(cond, -1) {
+		if _, ok := item[resolveName(m[1], names)]; !ok {
+			return false
+		}
+	}
+	for _, m := range reNotExists.FindAllStringSubmatch(cond, -1) {
+		if _, ok := item[resolveName(m[1], names)]; ok {
+			return false
+		}
+	}
+	for _, m := range reAssign.FindAllStringSubmatch(cond, -1) {
+		if !reflect.DeepEqual(item[names[m[1]]], values[m[2]]) {
+			return false
+		}
+	}
+	return true
+}
+
+func (f *fakeDynamo) PutItem(_ context.Context, in *dynamodb.PutItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.PutItemOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	table := *in.TableName
+	key := keyOf(table, in.Item)
+	if in.ConditionExpression != nil && !checkCondition(*in.ConditionExpression, f.tables[table][key], in.ExpressionAttributeNames, in.ExpressionAttributeValues) {
+		return nil, &types.ConditionalCheckFailedException{Message: strPtr("condition failed")}
+	}
+	f.tables[table][key] = in.Item
+	return &dynamodb.PutItemOutput{}, nil
+}
+
+func (f *fakeDynamo) UpdateItem(_ context.Context, in *dynamodb.UpdateItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.UpdateItemOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.updateErr != nil {
+		return nil, f.updateErr
+	}
+	table := *in.TableName
+	key := keyOf(table, in.Key)
+	current := f.tables[table][key]
+	if current == nil {
+		current = map[string]types.AttributeValue{}
+	}
+	if in.ConditionExpression != nil && !checkCondition(*in.ConditionExpression, current, in.ExpressionAttributeNames, in.ExpressionAttributeValues) {
+		return nil, &types.ConditionalCheckFailedException{Message: strPtr("condition failed")}
+	}
+	if strings.Contains(*in.UpdateExpression, "REMOVE") {
+		return nil, errors.New("fake: REMOVE not supported")
+	}
+	next := make(map[string]types.AttributeValue, len(current))
+	for k, v := range current {
+		next[k] = v
+	}
+	for _, m := range reAssign.FindAllStringSubmatch(*in.UpdateExpression, -1) {
+		next[in.ExpressionAttributeNames[m[1]]] = in.ExpressionAttributeValues[m[2]]
+	}
+	f.tables[table][key] = next
+	return &dynamodb.UpdateItemOutput{Attributes: next}, nil
+}
+
+func (f *fakeDynamo) Query(_ context.Context, in *dynamodb.QueryInput, _ ...func(*dynamodb.Options)) (*dynamodb.QueryOutput, error) {
+	f.mu.Lock()
+	f.queries = append(f.queries, in)
+	f.mu.Unlock()
+	if f.queryFn == nil {
+		return nil, errors.New("fake: no query configured")
+	}
+	return f.queryFn(in)
+}
+
+// fakeSES records emails and can fail.
+type fakeSES struct {
+	mu   sync.Mutex
+	sent []*sesv2.SendEmailInput
+	err  error
+}
+
+func (f *fakeSES) SendEmail(_ context.Context, in *sesv2.SendEmailInput, _ ...func(*sesv2.Options)) (*sesv2.SendEmailOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return nil, f.err
+	}
+	f.sent = append(f.sent, in)
+	return &sesv2.SendEmailOutput{}, nil
+}
+
+func (f *fakeSES) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.sent)
+}
+
+func (f *fakeSES) lastText() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.sent) == 0 {
+		return ""
+	}
+	return *f.sent[len(f.sent)-1].Content.Simple.Body.Text.Data
+}
+
+// fakeS3 answers HeadObject for the redacted bucket.
+type fakeS3 struct{ keys map[string]bool }
+
+func (f *fakeS3) HeadObject(_ context.Context, in *s3.HeadObjectInput, _ ...func(*s3.Options)) (*s3.HeadObjectOutput, error) {
+	if f.keys[*in.Key] {
+		return &s3.HeadObjectOutput{}, nil
+	}
+	return nil, &s3types.NotFound{}
+}
+
+// fakePresigner signs nothing; it returns a URL that shows the key it was given.
+type fakePresigner struct{ keys []string }
+
+func (f *fakePresigner) PresignPutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*s3.PresignOptions)) (*v4.PresignedHTTPRequest, error) {
+	f.keys = append(f.keys, *in.Key)
+	return &v4.PresignedHTTPRequest{
+		URL:    fmt.Sprintf("https://%s.s3.example.com/%s?X-Amz-Signature=sig", *in.Bucket, url.PathEscape(*in.Key)),
+		Method: "PUT",
+	}, nil
+}
+
+func strPtr(s string) *string { return &s }
