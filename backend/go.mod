@@ -10,6 +10,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/config v1.34.1
 	github.com/aws/aws-sdk-go-v2/feature/dynamodb/attributevalue v1.21.31
 	github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression v1.10.19
+	github.com/aws/aws-sdk-go-v2/service/cognitoidentityprovider v1.82.1
 	github.com/aws/aws-sdk-go-v2/service/dynamodb v1.76.1
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.119.1
 	github.com/aws/aws-sdk-go-v2/service/sesv2 v1.83.0
