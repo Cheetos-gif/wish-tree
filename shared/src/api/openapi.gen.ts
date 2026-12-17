@@ -672,6 +672,10 @@ export interface components {
     NgoStatusQuery: components['schemas']['WishStatus'];
     /** @description Defaults to `Open`. `PendingReview` is not public. */
     StatusQuery: components['schemas']['PublicWishStatus'];
+    /**
+     * @description Exact match after tidying: trimmed, single spaces, each word capitalized
+     *     (`new delhi` finds `New Delhi`). Cities are tidied the same way on review and approve.
+     */
     CityQuery: string;
     MinPriceQuery: number;
     MaxPriceQuery: number;
@@ -741,6 +745,10 @@ export interface operations {
       query?: {
         /** @description Defaults to `Open`. `PendingReview` is not public. */
         status?: components['parameters']['StatusQuery'];
+        /**
+         * @description Exact match after tidying: trimmed, single spaces, each word capitalized
+         *     (`new delhi` finds `New Delhi`). Cities are tidied the same way on review and approve.
+         */
         city?: components['parameters']['CityQuery'];
         minPrice?: components['parameters']['MinPriceQuery'];
         maxPrice?: components['parameters']['MaxPriceQuery'];

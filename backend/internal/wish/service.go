@@ -134,6 +134,7 @@ func (s *Service) List(ctx context.Context, q ListQuery) (Page, error) {
 	if q.Status == "" {
 		q.Status = Open
 	}
+	q.City = NormalizeCity(q.City)
 	if !IsPublic(q.Status) {
 		return Page{}, Invalid("status", "must be Open, Claimed, GiftReceived or Delivered")
 	}
@@ -319,6 +320,9 @@ func reviewChanges(in api.ReviewWishRequest) (map[string]any, error) {
 	if err := text("city", in.City, 100); err != nil {
 		return nil, err
 	}
+	if c, ok := set["city"].(string); ok {
+		set["city"] = NormalizeCity(c)
+	}
 	if err := text("giftIdea", in.GiftIdea, 200); err != nil {
 		return nil, err
 	}
@@ -352,7 +356,12 @@ func (s *Service) Approve(ctx context.Context, wishID, ngoID string) (*Wish, err
 	if strings.TrimSpace(w.WishText) == "" || strings.TrimSpace(w.City) == "" {
 		return nil, Invalid("wish", "add the wish text and city before approving")
 	}
-	updated, err := s.store.UpdateWish(ctx, Update{WishID: wishID, From: PendingReview, To: Open, OwnerNGOID: ngoID, UpdatedAt: s.timestamp()})
+	up := Update{WishID: wishID, From: PendingReview, To: Open, OwnerNGOID: ngoID, UpdatedAt: s.timestamp()}
+	// The pipeline writes the city as read from the letter; tidy it for the board filter.
+	if city := NormalizeCity(w.City); city != w.City {
+		up.Set = map[string]any{"city": city}
+	}
+	updated, err := s.store.UpdateWish(ctx, up)
 	if err != nil {
 		return nil, fmt.Errorf("approve wish %s: %w", wishID, err)
 	}

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
+	"unicode"
 
 	"github.com/Cheetos-gif/wish-tree/backend/internal/api"
 )
@@ -125,4 +127,17 @@ func (e *NotFoundError) Is(target error) bool { return target == ErrNotFound }
 // Conflictf returns a *StateError.
 func Conflictf(format string, args ...any) error {
 	return &StateError{Msg: fmt.Sprintf(format, args...)}
+}
+
+// NormalizeCity tidies a city name so the board's exact-match city filter works:
+// trimmed, single spaces, and each word capitalized ("  new   delhi" -> "New Delhi").
+// Scripts without case, like Devanagari, are only trimmed.
+func NormalizeCity(city string) string {
+	words := strings.Fields(city)
+	for i, w := range words {
+		r := []rune(strings.ToLower(w))
+		r[0] = unicode.ToUpper(r[0])
+		words[i] = string(r)
+	}
+	return strings.Join(words, " ")
 }

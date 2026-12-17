@@ -975,3 +975,25 @@ func TestListNGOWishesCursorIsScopedToNGO(t *testing.T) {
 		t.Fatalf("board cursor: %d", res.StatusCode)
 	}
 }
+
+func TestListWishesNormalizesCity(t *testing.T) {
+	e := newEnv(t)
+	e.db.queryFn = func(in *dynamodb.QueryInput) (*dynamodb.QueryOutput, error) {
+		return &dynamodb.QueryOutput{}, nil
+	}
+	req := anonReq()
+	req.QueryStringParameters = map[string]string{"city": "  new   delhi "}
+	res := call(t, e.api.ListWishes, req)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d (body %s)", res.StatusCode, res.Body)
+	}
+	found := false
+	for _, v := range e.db.queries[0].ExpressionAttributeValues {
+		if s, ok := v.(*types.AttributeValueMemberS); ok && s.Value == "New Delhi" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("query values %v do not hold the tidied city", e.db.queries[0].ExpressionAttributeValues)
+	}
+}

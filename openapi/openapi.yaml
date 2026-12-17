@@ -519,6 +519,9 @@ components:
       name: city
       in: query
       required: false
+      description: |
+        Exact match after tidying: trimmed, single spaces, each word capitalized
+        (`new delhi` finds `New Delhi`). Cities are tidied the same way on review and approve.
       schema:
         type: string
         minLength: 1

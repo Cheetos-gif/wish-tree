@@ -33,3 +33,19 @@ func TestIsPublic(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeCity(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"Siliguri", "Siliguri"},
+		{"  new   delhi ", "New Delhi"},
+		{"MUMBAI", "Mumbai"},
+		{"सिलीगुड़ी", "सिलीगुड़ी"},
+		{"", ""},
+		{"   ", ""},
+	}
+	for _, tt := range tests {
+		if got := NormalizeCity(tt.in); got != tt.want {
+			t.Errorf("NormalizeCity(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}

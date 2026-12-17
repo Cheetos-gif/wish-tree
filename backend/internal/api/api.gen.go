@@ -583,7 +583,10 @@ type ListNgoWishesParams struct {
 // ListWishesParams defines parameters for ListWishes.
 type ListWishesParams struct {
 	// Status Defaults to `Open`. `PendingReview` is not public.
-	Status   *StatusQuery   `form:"status,omitempty" json:"status,omitempty"`
+	Status *StatusQuery `form:"status,omitempty" json:"status,omitempty"`
+
+	// City Exact match after tidying: trimmed, single spaces, each word capitalized
+	// (`new delhi` finds `New Delhi`). Cities are tidied the same way on review and approve.
 	City     *CityQuery     `form:"city,omitempty" json:"city,omitempty"`
 	MinPrice *MinPriceQuery `form:"minPrice,omitempty" json:"minPrice,omitempty"`
 	MaxPrice *MaxPriceQuery `form:"maxPrice,omitempty" json:"maxPrice,omitempty"`
