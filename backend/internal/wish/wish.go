@@ -1,0 +1,110 @@
+// Package wish holds the domain model and the business rules: the status flow, ownership,
+// and what each audience may see.
+package wish
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/Cheetos-gif/wish-tree/backend/internal/api"
+)
+
+// Status is the wish lifecycle state. Values come from the OpenAPI spec.
+type Status = api.WishStatus
+
+const (
+	PendingReview = api.WishStatusPendingReview
+	Open          = api.WishStatusOpen
+	Claimed       = api.WishStatusClaimed
+	GiftReceived  = api.WishStatusGiftReceived
+	Delivered     = api.WishStatusDelivered
+)
+
+// transitions lists the only allowed moves. Mirrors WISH_STATUS_TRANSITIONS in shared/.
+var transitions = map[Status]Status{
+	PendingReview: Open,
+	Open:          Claimed,
+	Claimed:       GiftReceived,
+	GiftReceived:  Delivered,
+}
+
+// CanTransition reports whether a wish may move from one status to another.
+func CanTransition(from, to Status) bool {
+	next, ok := transitions[from]
+	return ok && next == to
+}
+
+// Wish is the DynamoDB item in the Wishes table. Attributes the pipeline may add later
+// (child name, school, address, ...) are not decoded, so they can never reach a response.
+type Wish struct {
+	WishID           string   `dynamodbav:"wishId"`
+	NGOID            string   `dynamodbav:"ngoId"`
+	Status           Status   `dynamodbav:"status"`
+	City             string   `dynamodbav:"city"`
+	WishText         string   `dynamodbav:"wishText"`
+	ChildAge         *int     `dynamodbav:"childAge,omitempty"`
+	GiftIdea         *string  `dynamodbav:"giftIdea,omitempty"`
+	GiftPrice        *float64 `dynamodbav:"giftPrice,omitempty"`
+	OriginalImageKey string   `dynamodbav:"originalImageKey"`
+	RedactedImageURL *string  `dynamodbav:"redactedImageUrl,omitempty"`
+	DonorID          *string  `dynamodbav:"donorId,omitempty"`
+	ThankYouNoteURL  *string  `dynamodbav:"thankYouNoteUrl,omitempty"`
+	CreatedAt        string   `dynamodbav:"createdAt"`
+	UpdatedAt        string   `dynamodbav:"updatedAt"`
+	ClaimedAt        *string  `dynamodbav:"claimedAt,omitempty"`
+	GiftReceivedAt   *string  `dynamodbav:"giftReceivedAt,omitempty"`
+	DeliveredAt      *string  `dynamodbav:"deliveredAt,omitempty"`
+}
+
+// NGO is the DynamoDB item in the NGOs table.
+type NGO struct {
+	NGOID        string `dynamodbav:"ngoId"`
+	Name         string `dynamodbav:"name"`
+	City         string `dynamodbav:"city"`
+	ContactEmail string `dynamodbav:"contactEmail"`
+	Address      string `dynamodbav:"address"`
+	CreatedAt    string `dynamodbav:"createdAt"`
+}
+
+// Donor is the DynamoDB item in the Donors table.
+type Donor struct {
+	DonorID   string `dynamodbav:"donorId"`
+	Name      string `dynamodbav:"name"`
+	Email     string `dynamodbav:"email"`
+	CreatedAt string `dynamodbav:"createdAt"`
+}
+
+// Domain errors. Handlers map them to HTTP status codes.
+var (
+	ErrNotFound  = errors.New("not found")
+	ErrForbidden = errors.New("forbidden")
+	// ErrConflict means the wish is not in the state the request needs, including a lost race.
+	ErrConflict = errors.New("conflict")
+)
+
+// ValidationError is bad input (HTTP 400).
+type ValidationError struct {
+	Field   string
+	Message string
+}
+
+func (e *ValidationError) Error() string {
+	return fmt.Sprintf("invalid %s: %s", e.Field, e.Message)
+}
+
+// Invalid returns a *ValidationError.
+func Invalid(field, message string) error {
+	return &ValidationError{Field: field, Message: message}
+}
+
+// StateError is a conflict with a message safe to show the caller. errors.Is(err, ErrConflict)
+// is true for it.
+type StateError struct{ Msg string }
+
+func (e *StateError) Error() string        { return e.Msg }
+func (e *StateError) Is(target error) bool { return target == ErrConflict }
+
+// Conflictf returns a *StateError.
+func Conflictf(format string, args ...any) error {
+	return &StateError{Msg: fmt.Sprintf(format, args...)}
+}

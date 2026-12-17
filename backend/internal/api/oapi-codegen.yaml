@@ -1,0 +1,7 @@
+# Types only (no server): handlers are plain Lambda functions.
+package: api
+generate:
+  models: true
+output: api.gen.go
+output-options:
+  skip-prune: true
