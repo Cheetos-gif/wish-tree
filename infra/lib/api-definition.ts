@@ -157,7 +157,8 @@ export function buildApiDefinition(stack: Stack, opts: ApiDefinitionOptions): Js
       UNAUTHORIZED: gatewayError('401', 'unauthorized', 'Sign in first.'),
       ACCESS_DENIED: gatewayError('403', 'forbidden', "Your account can't do this."),
       MISSING_AUTHENTICATION_TOKEN: gatewayError('404', 'not_found', 'No such route.'),
-      // Anything else (throttling, payload too large) keeps API Gateway's own status and body.
+      THROTTLED: gatewayError('429', 'too_many_requests', 'Too many requests. Try again shortly.'),
+      // Anything else (payload too large, ...) keeps API Gateway's own status and body.
       DEFAULT_4XX: { responseParameters: corsResponseHeaders },
       DEFAULT_5XX: { responseParameters: corsResponseHeaders },
     },
