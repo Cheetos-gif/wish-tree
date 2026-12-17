@@ -30,6 +30,21 @@ const STAGE_RE = /^[a-z][a-z0-9-]{0,11}$/;
 const REGION_RE = /^[a-z]{2}(-gov)?-[a-z]+-\d$/;
 const ORIGIN_RE = /^https?:\/\/[^\s,*/]+$/;
 
+/**
+ * Regions a geography inference profile can be called from (global. works anywhere).
+ * shortcut: prefix match only, so it catches a profile called from the wrong geography, not
+ * every region a model skips; check the model card when this lets a bad region through.
+ */
+const PROFILE_REGIONS = new Map<string, RegExp>([
+  ['us', /^(us-(?!gov-)|ca-)/],
+  ['us-gov', /^us-gov-/],
+  ['eu', /^eu-/],
+  ['apac', /^ap-/],
+  ['jp', /^ap-northeast-/],
+  ['au', /^ap-southeast-/],
+  ['ca', /^ca-/],
+]);
+
 export function readConfig(env: Env): DeployConfig {
   const required = (name: string): string => {
     const v = env[name]?.trim();
@@ -55,6 +70,17 @@ export function readConfig(env: Env): DeployConfig {
     if (!REGION_RE.test(value)) throw new Error(`${name} must be a region like ap-south-1`);
   }
 
+  // A profile does not exist outside its geography: fail at synth, not on the first letter.
+  const bedrockModelId = required('BEDROCK_MODEL_ID');
+  const geo = /^([a-z-]+)\./.exec(bedrockModelId)?.[1] ?? '';
+  const profileRegions = PROFILE_REGIONS.get(geo);
+  if (profileRegions && !profileRegions.test(bedrockRegion)) {
+    throw new Error(
+      `BEDROCK_MODEL_ID is a ${geo}. inference profile, which cannot be called from ${bedrockRegion}. ` +
+        `Set BEDROCK_REGION (or WISH_TREE_REGION) to a region in that geography, or pick another model.`,
+    );
+  }
+
   // API Gateway and S3 CORS both allow exactly one origin.
   const frontendOrigin = optional('FRONTEND_ORIGIN') ?? 'http://localhost:5173';
   if (!ORIGIN_RE.test(frontendOrigin)) {
@@ -78,7 +104,7 @@ export function readConfig(env: Env): DeployConfig {
     sesSenderEmail: required('SES_SENDER_EMAIL'),
     budgetAlertEmail: required('BUDGET_ALERT_EMAIL'),
     frontendOrigin,
-    bedrockModelId: required('BEDROCK_MODEL_ID'),
+    bedrockModelId,
     bedrockRegion,
     // SES sandbox only: verified demo recipient addresses, comma-separated.
     sesSandboxRecipients: (optional('SES_SANDBOX_RECIPIENTS') ?? '')
