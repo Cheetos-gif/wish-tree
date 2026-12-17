@@ -7,6 +7,7 @@ import { vi } from 'vitest';
 import App from '../App';
 import { ApiProvider } from '../api/ApiProvider';
 import { createApiClient } from '../api/client';
+import type { PreparePhoto } from '../api/imagePrep';
 import type { Transport } from '../api/upload';
 import { AuthProvider } from '../auth/AuthProvider';
 import type { AuthService, Group, Session } from '../auth/types';
@@ -111,8 +112,12 @@ interface RenderOptions {
   session?: Session | null;
   routes?: Record<string, RouteHandler>;
   transport?: Transport;
+  prepare?: PreparePhoto;
   auth?: AuthService;
 }
+
+/** jsdom cannot decode images, so tests stand in for the browser: every photo becomes a JPEG. */
+export const fakePrepare: PreparePhoto = async (photo) => new Blob([photo], { type: 'image/jpeg' });
 
 /** Renders the whole app (layout, routes, providers) at a path, with fakes for the edges. */
 export function renderApp(path: string, opts: RenderOptions = {}) {
@@ -128,10 +133,11 @@ export function renderApp(path: string, opts: RenderOptions = {}) {
     defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } },
   });
   const transport: Transport = opts.transport ?? (async (_f, _file, onProgress) => onProgress(1));
+  const prepare = opts.prepare ?? fakePrepare;
   const user = userEvent.setup();
   const view = render(
     <QueryClientProvider client={queryClient}>
-      <ApiProvider client={client} transport={transport}>
+      <ApiProvider client={client} transport={transport} prepare={prepare}>
         <AuthProvider service={auth}>
           <MemoryRouter initialEntries={[path]}>
             <App />

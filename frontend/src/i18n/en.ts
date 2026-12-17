@@ -31,6 +31,8 @@ export const en = {
     conflict: 'This changed while you were looking. Reload to see the latest.',
     validation: 'Please check the highlighted fields.',
     notConfigured: 'This copy of Wish Tree is not connected to a server yet.',
+    photoUnreadable:
+      'This photo could not be read. It may be damaged. Please take it again or choose another.',
   },
   nav: {
     main: 'Main',

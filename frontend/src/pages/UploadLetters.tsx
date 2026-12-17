@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
-import { useApi, useUploadTransport } from '../api/ApiProvider';
+import { useApi, usePhotoPrep, useUploadTransport } from '../api/ApiProvider';
 import { errorKey } from '../api/errors';
 import { ACCEPTED_TYPES, checkPhoto, uploadPhoto } from '../api/upload';
 import PageTitle from '../components/PageTitle';
@@ -26,6 +26,7 @@ export default function UploadLetters() {
   const { t } = useTranslation();
   const api = useApi();
   const transport = useUploadTransport();
+  const prepare = usePhotoPrep();
   const [items, setItems] = useState<Item[]>([]);
   const [problems, setProblems] = useState<string[]>([]);
   const [running, setRunning] = useState(false);
@@ -74,6 +75,7 @@ export default function UploadLetters() {
       try {
         await uploadPhoto(api, item.file, {
           transport,
+          prepare,
           onProgress: (p) => update(item.id, { progress: p }),
         });
         update(item.id, { state: 'done', progress: 1 });
