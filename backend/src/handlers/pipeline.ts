@@ -10,6 +10,9 @@ import type { S3Handler } from 'aws-lambda';
 //   4. Put a Wish item in DynamoDB: status PendingReview, ngoId from the key,
 //      originalImageKey = the key above, redactedImageUrl = CDN_URL + "/" + redacted key.
 //
+//   Skip keys whose upload id starts with "demo-": scripts/seed-demo.sh writes those
+//   together with their finished Wish items.
+//
 // thank-you/{ngoId}/{wishId}/{uploadId}.{jpg|png} (private bucket): a thank-you note.
 //   Redact it the same way (names, faces) and write the result to the public bucket at
 //   thank-you/{wishId}/{uploadId}.{same ext}. Nothing else: the NGO then marks the wish

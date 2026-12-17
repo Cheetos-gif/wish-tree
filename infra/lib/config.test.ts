@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { bedrockModelArns, readConfig, stackName } from './config';
+import { appSecurityHeaders, contentSecurityPolicy } from './security-headers';
+
+const base = {
+  SES_SENDER_EMAIL: 'sender@example.com',
+  BUDGET_ALERT_EMAIL: 'budget@example.com',
+  BEDROCK_MODEL_ID: 'anthropic.claude-3-haiku-20240307-v1:0',
+};
+
+describe('readConfig', () => {
+  it('defaults to stage dev in ap-south-1, with Bedrock in the same region', () => {
+    const c = readConfig(base);
+    assert.equal(c.stage, 'dev');
+    assert.equal(c.region, 'ap-south-1');
+    assert.equal(c.bedrockRegion, 'ap-south-1');
+    assert.equal(c.amplifyBranch, 'main');
+    assert.equal(c.frontendOrigin, 'http://localhost:5173');
+    assert.deepEqual(c.sesSandboxRecipients, []);
+    assert.equal(stackName(c.stage), 'WishTree-dev');
+  });
+
+  it('takes the stage, regions and branch from the environment', () => {
+    const c = readConfig({
+      ...base,
+      STAGE: 'prod',
+      WISH_TREE_REGION: 'us-east-1',
+      BEDROCK_REGION: 'us-west-2',
+      AMPLIFY_BRANCH: 'release',
+      SES_SANDBOX_RECIPIENTS: ' a@example.com, ,b@example.com ',
+      PIPELINE_RESERVED_CONCURRENCY: '2',
+    });
+    assert.equal(c.stage, 'prod');
+    assert.equal(c.region, 'us-east-1');
+    assert.equal(c.bedrockRegion, 'us-west-2');
+    assert.equal(c.amplifyBranch, 'release');
+    assert.deepEqual(c.sesSandboxRecipients, ['a@example.com', 'b@example.com']);
+    assert.equal(c.pipelineReservedConcurrency, 2);
+  });
+
+  it('ignores AWS_REGION so the CLI profile cannot move the stack', () => {
+    assert.equal(readConfig({ ...base, AWS_REGION: 'eu-west-1' }).region, 'ap-south-1');
+  });
+
+  for (const [name, env, message] of [
+    ['missing sender', { ...base, SES_SENDER_EMAIL: '' }, /SES_SENDER_EMAIL/],
+    ['missing model', { ...base, BEDROCK_MODEL_ID: undefined }, /BEDROCK_MODEL_ID/],
+    ['bad stage', { ...base, STAGE: 'Prod_1' }, /STAGE/],
+    ['long stage', { ...base, STAGE: 'a'.repeat(13) }, /STAGE/],
+    ['bad region', { ...base, WISH_TREE_REGION: 'mumbai' }, /WISH_TREE_REGION/],
+    ['bad Bedrock region', { ...base, BEDROCK_REGION: 'us-east' }, /BEDROCK_REGION/],
+    ['two origins', { ...base, FRONTEND_ORIGIN: 'https://a.com,https://b.com' }, /ORIGIN/],
+    ['wildcard origin', { ...base, FRONTEND_ORIGIN: '*' }, /ORIGIN/],
+    ['zero concurrency', { ...base, PIPELINE_RESERVED_CONCURRENCY: '0' }, /CONCURRENCY/],
+  ] as const) {
+    it(`rejects ${name}`, () => {
+      assert.throws(() => readConfig(env), message);
+    });
+  }
+});
+
+describe('bedrockModelArns', () => {
+  it('scopes a plain model id to one region', () => {
+    assert.deepEqual(bedrockModelArns('aws', '123', 'ap-south-1', 'anthropic.m-v1:0'), [
+      'arn:aws:bedrock:ap-south-1::foundation-model/anthropic.m-v1:0',
+    ]);
+  });
+
+  it('allows the profile and its model in any region for an inference profile', () => {
+    assert.deepEqual(bedrockModelArns('aws', '123', 'ap-south-1', 'apac.anthropic.m-v1:0'), [
+      'arn:aws:bedrock:ap-south-1:123:inference-profile/apac.anthropic.m-v1:0',
+      'arn:aws:bedrock:*::foundation-model/anthropic.m-v1:0',
+    ]);
+  });
+});
+
+describe('security headers', () => {
+  const origins = {
+    apiOrigin: 'https://api.example.com',
+    cognitoOrigin: 'https://cognito-idp.ap-south-1.amazonaws.com',
+    cdnOrigin: 'https://cdn.example.net',
+    lettersOrigin: 'https://letters.s3.ap-south-1.amazonaws.com',
+  };
+
+  it('allows no inline script or style and no other origins', () => {
+    const csp = contentSecurityPolicy(origins);
+    assert.match(csp, /script-src 'self';/);
+    assert.match(csp, /style-src 'self';/);
+    assert.doesNotMatch(csp, /unsafe-|\*/);
+    assert.match(csp, /frame-ancestors 'none'/);
+    assert.match(
+      csp,
+      /connect-src 'self' https:\/\/api\.example\.com https:\/\/cognito-idp\.ap-south-1\.amazonaws\.com https:\/\/letters/,
+    );
+    assert.match(csp, /img-src 'self' blob: https:\/\/cdn\.example\.net https:\/\/letters/);
+  });
+
+  it('writes Amplify customHeaders YAML for every path', () => {
+    const yaml = appSecurityHeaders(origins);
+    assert.match(yaml, /^customHeaders:\n {2}- pattern: "\*\*"\n/);
+    for (const h of ['Strict-Transport-Security', 'X-Content-Type-Options', 'Referrer-Policy']) {
+      assert.match(yaml, new RegExp(`key: "${h}"`));
+    }
+  });
+});

@@ -88,7 +88,7 @@ Contracts with the AI pipeline:
 | `frontend/`                                              | React + Vite + TS + Tailwind + React Router; 9 placeholder pages in `src/pages`                |
 | `openapi/`                                               | `openapi.yaml`, the API contract                                                               |
 | `backend/`                                               | Go module: `cmd/<handler>` per Lambda, `internal/` packages; `src/handlers/pipeline.ts` (Node) |
-| `scripts/`                                               | `gen-api.sh`, `check-generated.sh`, `check-go.sh`, `seed-demo-ngos.sh` (demo data)             |
+| `scripts/`                                               | `gen-api.sh`, `check-generated.sh`, `check-go.sh`, `seed-demo.sh` (demo data)                  |
 | `infra/`                                                 | AWS CDK app (`bin/`) and the single stack (`lib/`)                                             |
 | `eslint.config.mjs`, `.prettierrc`, `tsconfig.base.json` | shared tooling config                                                                          |
 
@@ -137,7 +137,7 @@ One person deploys the shared dev stack; everyone else points their `.env` at it
 7. Bedrock: in the Bedrock console (region `BEDROCK_REGION`) → Model access, enable the model in `BEDROCK_MODEL_ID`. The pipeline may invoke only that foundation model. A cross-region inference profile id (`us.`/`apac.` prefix) needs a policy change in the stack.
 8. Copy the stack outputs into `.env` (`ApiUrl` → `VITE_API_URL`, `UserPoolId` → `VITE_COGNITO_USER_POOL_ID`, `UserPoolClientId` → `VITE_COGNITO_CLIENT_ID`, `CdnUrl` → `VITE_CDN_URL`).
 9. Frontend hosting: the stack creates the Amplify app and its `main` branch with the `VITE_*` variables preset. Connect the GitHub repo in the Amplify console (the build spec is `frontend/amplify.yml`), then set `FRONTEND_ORIGIN` to the Amplify URL and redeploy so CORS allows it.
-10. NGO staff and demo data: `./scripts/seed-demo-ngos.sh seed` writes three sample NGOs (no real data). The staff member signs up in the app, then `USER_POOL_ID=<UserPoolId> ./scripts/seed-demo-ngos.sh link <their email> demo-ngo-1` sets `custom:ngoId`, adds them to `ngo` and removes them from `donor`. They sign in again to get the new token. An NGO can also set its own name, city and address with `PUT /ngo/profile`.
+10. NGO staff and demo data: `STAGE=dev ./scripts/seed-demo.sh seed` writes three sample NGOs and twelve sample wishes in every status, with drawn sample pictures (no real children or letters). The staff member signs up in the app, then `STAGE=dev ./scripts/seed-demo.sh link <their email> demo-ngo-1` sets `custom:ngoId`, adds them to `ngo` and removes them from `donor`. They sign in again to get the new token. An NGO can also set its own name, city and address with `PUT /ngo/profile`.
 11. Smoke test: `curl <ApiUrl>health`.
 
 Notes:

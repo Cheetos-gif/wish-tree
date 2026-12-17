@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -25,13 +26,20 @@ import {
 import { GoFunction } from '@aws-cdk/aws-lambda-go-alpha';
 import type { Construct } from 'constructs';
 import { buildApiDefinition } from './api-definition';
+import { bedrockModelArns, inferenceProfileModel } from './config';
+import { appSecurityHeaders } from './security-headers';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const BACKEND_DIR = path.join(ROOT_DIR, 'backend');
 const HANDLERS_DIR = path.join(BACKEND_DIR, 'src/handlers');
 const SPEC_PATH = path.join(ROOT_DIR, 'openapi/openapi.yaml');
+const AMPLIFY_BUILD_SPEC = path.join(ROOT_DIR, 'amplify.yml');
 
 export interface WishTreeStackProps extends StackProps {
+  /** Short name (dev, prod) used in every fixed resource name, so stages share an account. */
+  stage: string;
+  /** Git branch the Amplify app builds. */
+  amplifyBranch: string;
   sesSenderEmail: string;
   budgetAlertEmail: string;
   frontendOrigin: string;
@@ -94,6 +102,8 @@ const DONOR_INDEX_ATTRIBUTES = [
 export class WishTreeStack extends Stack {
   constructor(scope: Construct, id: string, props: WishTreeStackProps) {
     super(scope, id, props);
+    // Prefix for resources that need a readable, fixed name.
+    const name = (suffix: string) => `wish-tree-${props.stage}-${suffix}`;
 
     // Lambda defaults: two-week logs, bounded timeouts.
     const logGroup = (name: string) =>
@@ -104,7 +114,7 @@ export class WishTreeStack extends Stack {
 
     // ---------- Auth: Cognito user pool + groups ----------
     const userPool = new cognito.UserPool(this, 'UserPool', {
-      userPoolName: 'wish-tree-users',
+      userPoolName: name('users'),
       selfSignUpEnabled: true,
       signInAliases: { email: true },
       autoVerify: { email: true },
@@ -128,6 +138,8 @@ export class WishTreeStack extends Stack {
     });
     const userPoolClient = userPool.addClient('WebClient', {
       generateSecret: false,
+      // SRP only: the password never leaves the browser. No custom or plain-password flows.
+      authFlows: { userSrp: true },
       preventUserExistenceErrors: true,
       readAttributes: new cognito.ClientAttributes()
         .withStandardAttributes({ email: true, emailVerified: true, fullname: true })
@@ -178,7 +190,7 @@ export class WishTreeStack extends Stack {
       pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },
     };
     const wishesTable = new dynamodb.Table(this, 'WishesTable', {
-      tableName: 'Wishes',
+      tableName: name('wishes'),
       partitionKey: { name: 'wishId', type: dynamodb.AttributeType.STRING },
       ...tableDefaults,
     });
@@ -206,12 +218,12 @@ export class WishTreeStack extends Stack {
       nonKeyAttributes: DONOR_INDEX_ATTRIBUTES,
     });
     const ngosTable = new dynamodb.Table(this, 'NgosTable', {
-      tableName: 'NGOs',
+      tableName: name('ngos'),
       partitionKey: { name: 'ngoId', type: dynamodb.AttributeType.STRING },
       ...tableDefaults,
     });
     const donorsTable = new dynamodb.Table(this, 'DonorsTable', {
-      tableName: 'Donors',
+      tableName: name('donors'),
       partitionKey: { name: 'donorId', type: dynamodb.AttributeType.STRING },
       ...tableDefaults,
     });
@@ -410,9 +422,12 @@ export class WishTreeStack extends Stack {
     pipelineFn.addToRolePolicy(
       new iam.PolicyStatement({
         actions: ['bedrock:InvokeModel'],
-        resources: [
-          `arn:${this.partition}:bedrock:${props.bedrockRegion}::foundation-model/${props.bedrockModelId}`,
-        ],
+        resources: bedrockModelArns(
+          this.partition,
+          this.account,
+          props.bedrockRegion,
+          props.bedrockModelId,
+        ),
       }),
     );
 
@@ -450,7 +465,7 @@ export class WishTreeStack extends Stack {
       getMyWish: getMyWishFn,
     };
     const api = new apigw.SpecRestApi(this, 'Api', {
-      restApiName: 'wish-tree-api',
+      restApiName: name('api'),
       deployOptions: {
         stageName: 'prod',
         // Access log per request: ids, route, status, latency. No IP, user, headers or body.
@@ -493,9 +508,20 @@ export class WishTreeStack extends Stack {
     }
 
     // ---------- Hosting: Amplify (connect the GitHub repo in the Amplify console) ----------
+    const cdnUrl = `https://${distribution.distributionDomainName}`;
     const amplifyApp = new amplify.CfnApp(this, 'AmplifyApp', {
-      name: 'wish-tree',
+      name: name('web'),
       platform: 'WEB',
+      // Monorepo build: same file as amplify.yml at the repo root, which Amplify also reads.
+      buildSpec: readFileSync(AMPLIFY_BUILD_SPEC, 'utf8'),
+      // CSP and other security headers on every page. The CSP allows only this stack's API,
+      // Cognito, the CDN and the letters bucket (uploads and the original-letter preview).
+      customHeaders: appSecurityHeaders({
+        apiOrigin: `https://${api.restApiId}.execute-api.${this.region}.${this.urlSuffix}`,
+        cognitoOrigin: `https://cognito-idp.${this.region}.${this.urlSuffix}`,
+        cdnOrigin: cdnUrl,
+        lettersOrigin: `https://${lettersBucket.bucketRegionalDomainName}`,
+      }),
       customRules: [
         // SPA fallback for React Router
         {
@@ -510,20 +536,20 @@ export class WishTreeStack extends Stack {
         { name: 'VITE_API_URL', value: api.url },
         { name: 'VITE_COGNITO_USER_POOL_ID', value: userPool.userPoolId },
         { name: 'VITE_COGNITO_CLIENT_ID', value: userPoolClient.userPoolClientId },
-        { name: 'VITE_CDN_URL', value: `https://${distribution.distributionDomainName}` },
+        { name: 'VITE_CDN_URL', value: cdnUrl },
         { name: 'AMPLIFY_MONOREPO_APP_ROOT', value: 'frontend' },
       ],
     });
     new amplify.CfnBranch(this, 'AmplifyMainBranch', {
       appId: amplifyApp.attrAppId,
-      branchName: 'main',
+      branchName: props.amplifyBranch,
       enableAutoBuild: true,
     });
 
     // ---------- Cost guard: $10 monthly budget ----------
     new budgets.CfnBudget(this, 'MonthlyBudget', {
       budget: {
-        budgetName: 'wish-tree-monthly-10usd',
+        budgetName: name('monthly-10usd'),
         budgetType: 'COST',
         timeUnit: 'MONTHLY',
         budgetLimit: { amount: 10, unit: 'USD' },
@@ -553,14 +579,18 @@ export class WishTreeStack extends Stack {
       pipelineFn,
       rejectWishFn,
       getNgoWishFn,
+      bedrockModelId: props.bedrockModelId,
     });
 
     // ---------- Outputs (copy into .env as VITE_*) ----------
     new CfnOutput(this, 'ApiUrl', { value: api.url });
     new CfnOutput(this, 'UserPoolId', { value: userPool.userPoolId });
     new CfnOutput(this, 'UserPoolClientId', { value: userPoolClient.userPoolClientId });
-    new CfnOutput(this, 'CdnUrl', { value: `https://${distribution.distributionDomainName}` });
+    new CfnOutput(this, 'CdnUrl', { value: cdnUrl });
     new CfnOutput(this, 'LettersBucketName', { value: lettersBucket.bucketName });
+    new CfnOutput(this, 'RedactedBucketName', { value: redactedBucket.bucketName });
+    new CfnOutput(this, 'WishesTableName', { value: wishesTable.tableName });
+    new CfnOutput(this, 'NgosTableName', { value: ngosTable.tableName });
     new CfnOutput(this, 'AmplifyAppId', { value: amplifyApp.attrAppId });
   }
 }
@@ -581,6 +611,7 @@ function acceptNagFindings(
     pipelineFn: lambda.IFunction;
     rejectWishFn: lambda.IFunction;
     getNgoWishFn: lambda.IFunction;
+    bedrockModelId: string;
   },
 ) {
   const ack = (scope: Construct, id: string, reason: string) =>
@@ -694,4 +725,13 @@ function acceptNagFindings(
     'AwsSolutions-IAM5[Resource::*]',
     'textract:DetectDocumentText, textract:AnalyzeDocument and rekognition:DetectFaces do not support resource-level permissions.',
   );
+  // Only for a cross-region inference profile id (apac., us., ...): see bedrockModelArns.
+  const crossRegionModel = inferenceProfileModel(c.bedrockModelId);
+  if (crossRegionModel) {
+    ack(
+      c.pipelineFn,
+      `AwsSolutions-IAM5[Resource::arn:<AWS::Partition>:bedrock:*::foundation-model/${crossRegionModel}]`,
+      'A cross-region inference profile may run the model in any region of its geography. Scoped to this one model.',
+    );
+  }
 }

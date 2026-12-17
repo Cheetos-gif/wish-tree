@@ -9,7 +9,8 @@
     "synth:check": "tsx bin/synth-check.ts",
     "deploy": "cdk deploy",
     "diff": "cdk diff",
-    "bootstrap": "cdk bootstrap"
+    "bootstrap": "cdk bootstrap",
+    "test": "tsx --test lib/*.test.ts"
   },
   "dependencies": {
     "@aws-cdk/aws-lambda-go-alpha": "2.279.0-alpha.0",
