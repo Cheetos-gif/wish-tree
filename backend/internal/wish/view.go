@@ -63,3 +63,13 @@ func (w *Wish) ForNGO() api.NgoWish {
 		DeliveredAt:      parseTimePtr(w.DeliveredAt),
 	}
 }
+
+// Profile is the NGO's own view of its profile. The contact email is left out.
+func (n *NGO) Profile() api.NgoProfile {
+	p := api.NgoProfile{NgoId: n.NGOID, Name: n.Name, City: n.City, Address: n.Address}
+	if n.UpdatedAt != "" {
+		t := parseTime(n.UpdatedAt)
+		p.UpdatedAt = &t
+	}
+	return p
+}

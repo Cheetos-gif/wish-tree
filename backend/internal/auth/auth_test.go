@@ -47,7 +47,7 @@ func TestRequire(t *testing.T) {
 		wantErr error
 		wantNGO string
 	}{
-		{"ngo ok, ngo id from sub", req(map[string]any{"sub": "s1", "cognito:groups": "ngo"}), NGO, nil, "s1"},
+		{"ngo without custom:ngoId", req(map[string]any{"sub": "s1", "cognito:groups": "ngo"}), NGO, ErrNoNGO, ""},
 		{"ngo id from custom claim", req(map[string]any{"sub": "s1", "cognito:groups": "ngo", "custom:ngoId": "hope"}), NGO, nil, "hope"},
 		{"donor calling ngo route", req(map[string]any{"sub": "s1", "cognito:groups": "donor"}), NGO, ErrWrongGroup, ""},
 		{"ngo calling donor route", req(map[string]any{"sub": "s1", "cognito:groups": "ngo"}), Donor, ErrWrongGroup, ""},

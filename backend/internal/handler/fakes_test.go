@@ -71,6 +71,8 @@ var (
 	reAssign    = regexp.MustCompile(`(#\d+) = (:\d+)`)
 	reExists    = regexp.MustCompile(`attribute_exists \((#?\w+)\)`)
 	reNotExists = regexp.MustCompile(`attribute_not_exists\s*\(\s*(#?\w+)\s*\)`)
+	// The expression builder writes "if_not_exists (#2, :2)".
+	reIfNotExists = regexp.MustCompile(`(#\d+) = if_not_exists\s*\((#\d+), (:\d+)\)`)
 )
 
 func resolveName(n string, names map[string]string) string {
@@ -123,6 +125,7 @@ func (f *fakeDynamo) UpdateItem(_ context.Context, in *dynamodb.UpdateItemInput,
 	if current == nil {
 		current = map[string]types.AttributeValue{}
 	}
+	exists := len(current) > 0
 	if in.ConditionExpression != nil && !checkCondition(*in.ConditionExpression, current, in.ExpressionAttributeNames, in.ExpressionAttributeValues) {
 		return nil, &types.ConditionalCheckFailedException{Message: strPtr("condition failed")}
 	}
@@ -135,6 +138,17 @@ func (f *fakeDynamo) UpdateItem(_ context.Context, in *dynamodb.UpdateItemInput,
 	}
 	for _, m := range reAssign.FindAllStringSubmatch(*in.UpdateExpression, -1) {
 		next[in.ExpressionAttributeNames[m[1]]] = in.ExpressionAttributeValues[m[2]]
+	}
+	// "#n = if_not_exists(#n, :v)" only sets a missing attribute.
+	for _, m := range reIfNotExists.FindAllStringSubmatch(*in.UpdateExpression, -1) {
+		if _, ok := next[in.ExpressionAttributeNames[m[1]]]; !ok {
+			next[in.ExpressionAttributeNames[m[1]]] = in.ExpressionAttributeValues[m[3]]
+		}
+	}
+	if !exists { // an update creates the item, key included
+		for k, v := range in.Key {
+			next[k] = v
+		}
 	}
 	f.tables[table][key] = next
 	return &dynamodb.UpdateItemOutput{Attributes: next}, nil
@@ -193,10 +207,11 @@ func (f *fakeS3) HeadObject(_ context.Context, in *s3.HeadObjectInput, _ ...func
 }
 
 // fakePresigner signs nothing; it returns a URL that shows the key it was given.
-type fakePresigner struct{ keys []string }
+type fakePresigner struct{ keys, contentTypes []string }
 
 func (f *fakePresigner) PresignPutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*s3.PresignOptions)) (*v4.PresignedHTTPRequest, error) {
 	f.keys = append(f.keys, *in.Key)
+	f.contentTypes = append(f.contentTypes, *in.ContentType)
 	return &v4.PresignedHTTPRequest{
 		URL:    fmt.Sprintf("https://%s.s3.example.com/%s?X-Amz-Signature=sig", *in.Bucket, url.PathEscape(*in.Key)),
 		Method: "PUT",

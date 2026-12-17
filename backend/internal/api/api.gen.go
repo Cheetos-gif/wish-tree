@@ -13,6 +13,7 @@ const (
 	ErrorCodeForbidden       ErrorCode = "forbidden"
 	ErrorCodeInternalError   ErrorCode = "internal_error"
 	ErrorCodeNotFound        ErrorCode = "not_found"
+	ErrorCodeTooManyRequests ErrorCode = "too_many_requests"
 	ErrorCodeUnauthorized    ErrorCode = "unauthorized"
 	ErrorCodeValidationError ErrorCode = "validation_error"
 )
@@ -27,6 +28,8 @@ func (e ErrorCode) Valid() bool {
 	case ErrorCodeInternalError:
 		return true
 	case ErrorCodeNotFound:
+		return true
+	case ErrorCodeTooManyRequests:
 		return true
 	case ErrorCodeUnauthorized:
 		return true
@@ -111,22 +114,16 @@ func (e UploadUrlMethod) Valid() bool {
 
 // Defines values for UploadUrlRequestContentType.
 const (
-	Imageheic UploadUrlRequestContentType = "image/heic"
 	Imagejpeg UploadUrlRequestContentType = "image/jpeg"
 	Imagepng  UploadUrlRequestContentType = "image/png"
-	Imagewebp UploadUrlRequestContentType = "image/webp"
 )
 
 // Valid indicates whether the value is a known member of the UploadUrlRequestContentType enum.
 func (e UploadUrlRequestContentType) Valid() bool {
 	switch e {
-	case Imageheic:
-		return true
 	case Imagejpeg:
 		return true
 	case Imagepng:
-		return true
-	case Imagewebp:
 		return true
 	default:
 		return false
@@ -165,8 +162,15 @@ type ClaimResult struct {
 	// DropOff Where the donor sends the gift. Always the NGO, never the child.
 	DropOff *DropOff `json:"dropOff,omitempty"`
 
-	// EmailSent False if the confirmation email could not be sent. The claim still stands.
+	// DropOffAvailable False when the NGO has not saved its drop-off address yet. The claim still stands,
+	// `dropOff` is absent, no email is sent and `notice` tells the donor what happens next.
+	DropOffAvailable bool `json:"dropOffAvailable"`
+
+	// EmailSent False if the confirmation email was not sent. The claim still stands.
 	EmailSent bool `json:"emailSent"`
+
+	// Notice Message for the donor when the claim needs a follow-up.
+	Notice *string `json:"notice,omitempty"`
 
 	// Wish Allowlisted public fields. Nothing private about the child or the donor.
 	Wish PublicWish `json:"wish"`
@@ -215,6 +219,28 @@ type Health struct {
 // HealthStatus defines model for Health.Status.
 type HealthStatus string
 
+// NgoProfile defines model for NgoProfile.
+type NgoProfile struct {
+	// Address Drop-off address donors are sent after a claim.
+	Address   string     `json:"address"`
+	City      string     `json:"city"`
+	Name      string     `json:"name"`
+	NgoId     string     `json:"ngoId"`
+	UpdatedAt *time.Time `json:"updatedAt,omitempty"`
+}
+
+// NgoProfileInput defines model for NgoProfileInput.
+type NgoProfileInput struct {
+	Address string `json:"address"`
+	City    string `json:"city"`
+	Name    string `json:"name"`
+}
+
+// NgoProfileResponse defines model for NgoProfileResponse.
+type NgoProfileResponse struct {
+	Data NgoProfile `json:"data"`
+}
+
 // NgoStatusUpdate Statuses an NGO sets through `PATCH /wishes/{wishId}/status`.
 type NgoStatusUpdate string
 
@@ -240,6 +266,12 @@ type NgoWish struct {
 	UpdatedAt       time.Time  `json:"updatedAt"`
 	WishId          string     `json:"wishId"`
 	WishText        string     `json:"wishText"`
+}
+
+// NgoWishPage defines model for NgoWishPage.
+type NgoWishPage struct {
+	Data []NgoWish `json:"data"`
+	Meta PageMeta  `json:"meta"`
 }
 
 // NgoWishResponse defines model for NgoWishResponse.
@@ -338,10 +370,11 @@ type UploadUrlMethod string
 
 // UploadUrlRequest defines model for UploadUrlRequest.
 type UploadUrlRequest struct {
+	// ContentType Textract and Rekognition read only JPEG and PNG.
 	ContentType UploadUrlRequestContentType `json:"contentType"`
 }
 
-// UploadUrlRequestContentType defines model for UploadUrlRequest.ContentType.
+// UploadUrlRequestContentType Textract and Rekognition read only JPEG and PNG.
 type UploadUrlRequestContentType string
 
 // UploadUrlResponse defines model for UploadUrlResponse.
@@ -373,6 +406,9 @@ type MaxPriceQuery = float64
 // MinPriceQuery defines model for MinPriceQuery.
 type MinPriceQuery = float64
 
+// NgoStatusQuery Must stay identical to `WishStatus` in shared/src/status.ts.
+type NgoStatusQuery = WishStatus
+
 // StatusQuery Statuses visible on the public board.
 type StatusQuery = PublicWishStatus
 
@@ -394,8 +430,21 @@ type InternalError = Error
 // NotFound defines model for NotFound.
 type NotFound = Error
 
+// TooManyRequests defines model for TooManyRequests.
+type TooManyRequests = Error
+
 // Unauthorized defines model for Unauthorized.
 type Unauthorized = Error
+
+// ListNgoWishesParams defines parameters for ListNgoWishes.
+type ListNgoWishesParams struct {
+	// Status Only wishes in this status. Omit for all.
+	Status *NgoStatusQuery `form:"status,omitempty" json:"status,omitempty"`
+	Limit  *LimitQuery     `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor `meta.nextCursor` from the previous page. Opaque.
+	Cursor *CursorQuery `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
 
 // ListWishesParams defines parameters for ListWishes.
 type ListWishesParams struct {
@@ -409,6 +458,9 @@ type ListWishesParams struct {
 	// Cursor `meta.nextCursor` from the previous page. Opaque.
 	Cursor *CursorQuery `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
+
+// PutNgoProfileJSONRequestBody defines body for PutNgoProfile for application/json ContentType.
+type PutNgoProfileJSONRequestBody = NgoProfileInput
 
 // UploadUrlJSONRequestBody defines body for UploadUrl for application/json ContentType.
 type UploadUrlJSONRequestBody = UploadUrlRequest

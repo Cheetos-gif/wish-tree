@@ -24,6 +24,8 @@ var (
 	ErrUnauthenticated = errors.New("unauthenticated")
 	// ErrWrongGroup means the caller is not in the group the route needs (HTTP 403).
 	ErrWrongGroup = errors.New("wrong group")
+	// ErrNoNGO means an ngo user has no valid custom:ngoId (HTTP 403). It wraps ErrWrongGroup.
+	ErrNoNGO = fmt.Errorf("no NGO linked to this account: %w", ErrWrongGroup)
 )
 
 // Caller is the signed-in user.
@@ -32,8 +34,8 @@ type Caller struct {
 	Email  string
 	Name   string
 	Groups []string
-	// NGOID is the custom:ngoId claim if the pool sets it (several staff sharing one NGO),
-	// otherwise Sub. Only meaningful for ngo users.
+	// NGOID is the custom:ngoId claim. Only an admin can set it (the app client can't write
+	// it), so several staff can share one NGO. Required for ngo routes.
 	NGOID string
 }
 
@@ -86,10 +88,7 @@ func FromRequest(req events.APIGatewayProxyRequest) (Caller, error) {
 		Email:  claimString(claims, "email"),
 		Name:   claimString(claims, "name"),
 		Groups: ParseGroups(claims["cognito:groups"]),
-		NGOID:  sub,
-	}
-	if id := claimString(claims, "custom:ngoId"); id != "" {
-		c.NGOID = id
+		NGOID:  claimString(claims, "custom:ngoId"),
 	}
 	return c, nil
 }
@@ -107,7 +106,7 @@ func Require(req events.APIGatewayProxyRequest, g Group) (Caller, error) {
 		return Caller{}, fmt.Errorf("need group %s: %w", g, ErrWrongGroup)
 	}
 	if g == NGO && !safeID.MatchString(c.NGOID) {
-		return Caller{}, fmt.Errorf("malformed ngo id: %w", ErrWrongGroup)
+		return Caller{}, ErrNoNGO
 	}
 	return c, nil
 }

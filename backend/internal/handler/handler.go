@@ -35,6 +35,9 @@ type Wishes interface {
 	Review(ctx context.Context, wishID, ngoID string, in api.ReviewWishRequest) (*wish.Wish, error)
 	Approve(ctx context.Context, wishID, ngoID string) (*wish.Wish, error)
 	UpdateStatus(ctx context.Context, wishID, ngoID string, to wish.Status, notePath *string) (wish.StatusResult, error)
+	ListForNGO(ctx context.Context, q wish.NGOListQuery) (wish.Page, error)
+	Profile(ctx context.Context, ngoID string) (*wish.NGO, error)
+	SaveProfile(ctx context.Context, ngoID string, in api.NgoProfileInput) (*wish.NGO, error)
 }
 
 // Presigner signs S3 PUT URLs (implemented by *s3.PresignClient).
@@ -83,8 +86,6 @@ const UploadURLTTL = 5 * time.Minute
 var extensions = map[api.UploadUrlRequestContentType]string{
 	api.Imagejpeg: "jpg",
 	api.Imagepng:  "png",
-	api.Imagewebp: "webp",
-	api.Imageheic: "heic",
 }
 
 // UploadURL (ngo): presigned PUT for one letter photo at letters/{ngoId}/{uploadId}.{ext}.
@@ -100,7 +101,7 @@ func (a *API) UploadURL(ctx context.Context, req Request) (Response, error) {
 	}
 	ext, ok := extensions[in.ContentType]
 	if !ok {
-		return a.d.Web.Error(ctx, wish.Invalid("contentType", "must be image/jpeg, image/png, image/webp or image/heic")), nil
+		return a.d.Web.Error(ctx, wish.Invalid("contentType", "must be image/jpeg or image/png")), nil
 	}
 	uploadID, err := newUUID()
 	if err != nil {
@@ -145,6 +146,26 @@ func parsePrice(q map[string]string, name string) (*float64, error) {
 	return &v, nil
 }
 
+func parseLimit(q map[string]string) (int, error) {
+	raw := q["limit"]
+	if raw == "" {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 {
+		return 0, wish.Invalid("limit", fmt.Sprintf("must be between 1 and %d", wish.MaxLimit))
+	}
+	return n, nil
+}
+
+func pageMeta(next string) api.PageMeta {
+	m := api.PageMeta{HasNext: next != ""}
+	if next != "" {
+		m.NextCursor = &next
+	}
+	return m
+}
+
 // ListWishes (public): the wish board.
 func (a *API) ListWishes(ctx context.Context, req Request) (Response, error) {
 	q := req.QueryStringParameters
@@ -159,21 +180,16 @@ func (a *API) ListWishes(ctx context.Context, req Request) (Response, error) {
 	if lq.MaxPrice, err = parsePrice(q, "maxPrice"); err != nil {
 		return a.d.Web.Error(ctx, err), nil
 	}
-	if raw := q["limit"]; raw != "" {
-		if lq.Limit, err = strconv.Atoi(raw); err != nil || lq.Limit < 1 {
-			return a.d.Web.Error(ctx, wish.Invalid("limit", fmt.Sprintf("must be between 1 and %d", wish.MaxLimit))), nil
-		}
+	if lq.Limit, err = parseLimit(q); err != nil {
+		return a.d.Web.Error(ctx, err), nil
 	}
 	page, err := a.d.Wishes.List(ctx, lq)
 	if err != nil {
 		return a.d.Web.Error(ctx, err), nil
 	}
-	out := api.WishPage{Data: make([]api.PublicWish, 0, len(page.Wishes)), Meta: api.PageMeta{HasNext: page.NextCursor != ""}}
+	out := api.WishPage{Data: make([]api.PublicWish, 0, len(page.Wishes)), Meta: pageMeta(page.NextCursor)}
 	for i := range page.Wishes {
 		out.Data = append(out.Data, page.Wishes[i].Public())
-	}
-	if page.NextCursor != "" {
-		out.Meta.NextCursor = &page.NextCursor
 	}
 	return a.d.Web.JSON(http.StatusOK, out), nil
 }
@@ -205,9 +221,12 @@ func (a *API) ClaimWish(ctx context.Context, req Request) (Response, error) {
 	if err != nil {
 		return a.d.Web.Error(ctx, err), nil
 	}
-	out := api.ClaimResult{Wish: res.Wish.Public(), EmailSent: res.EmailSent}
+	out := api.ClaimResult{Wish: res.Wish.Public(), EmailSent: res.EmailSent, DropOffAvailable: res.NGO != nil}
 	if res.NGO != nil {
 		out.DropOff = &api.DropOff{NgoName: res.NGO.Name, City: res.NGO.City, Address: res.NGO.Address}
+	}
+	if res.Notice != "" {
+		out.Notice = &res.Notice
 	}
 	return a.d.Web.JSON(http.StatusOK, api.ClaimWishResponse{Data: out}), nil
 }
@@ -274,4 +293,56 @@ func (a *API) UpdateStatus(ctx context.Context, req Request) (Response, error) {
 	return a.d.Web.JSON(http.StatusOK, api.UpdateStatusResponse{Data: api.StatusResult{
 		Wish: res.Wish.ForNGO(), EmailSent: res.EmailSent,
 	}}), nil
+}
+
+// ListNGOWishes (ngo): the caller's NGO wishes, optionally in one status.
+func (a *API) ListNGOWishes(ctx context.Context, req Request) (Response, error) {
+	caller, err := auth.Require(req, auth.NGO)
+	if err != nil {
+		return a.d.Web.Error(ctx, err), nil
+	}
+	q := req.QueryStringParameters
+	lq := wish.NGOListQuery{NGOID: caller.NGOID, Status: wish.Status(q["status"]), Cursor: q["cursor"]}
+	if lq.Limit, err = parseLimit(q); err != nil {
+		return a.d.Web.Error(ctx, err), nil
+	}
+	page, err := a.d.Wishes.ListForNGO(ctx, lq)
+	if err != nil {
+		return a.d.Web.Error(ctx, err), nil
+	}
+	out := api.NgoWishPage{Data: make([]api.NgoWish, 0, len(page.Wishes)), Meta: pageMeta(page.NextCursor)}
+	for i := range page.Wishes {
+		out.Data = append(out.Data, page.Wishes[i].ForNGO())
+	}
+	return a.d.Web.JSON(http.StatusOK, out), nil
+}
+
+// GetNGOProfile (ngo): the caller's NGO profile.
+func (a *API) GetNGOProfile(ctx context.Context, req Request) (Response, error) {
+	caller, err := auth.Require(req, auth.NGO)
+	if err != nil {
+		return a.d.Web.Error(ctx, err), nil
+	}
+	n, err := a.d.Wishes.Profile(ctx, caller.NGOID)
+	if err != nil {
+		return a.d.Web.Error(ctx, err), nil
+	}
+	return a.d.Web.JSON(http.StatusOK, api.NgoProfileResponse{Data: n.Profile()}), nil
+}
+
+// PutNGOProfile (ngo): set the caller's NGO name, city and drop-off address.
+func (a *API) PutNGOProfile(ctx context.Context, req Request) (Response, error) {
+	caller, err := auth.Require(req, auth.NGO)
+	if err != nil {
+		return a.d.Web.Error(ctx, err), nil
+	}
+	var in api.NgoProfileInput
+	if err := web.DecodeJSON(req, &in); err != nil {
+		return a.d.Web.Error(ctx, err), nil
+	}
+	n, err := a.d.Wishes.SaveProfile(ctx, caller.NGOID, in)
+	if err != nil {
+		return a.d.Web.Error(ctx, err), nil
+	}
+	return a.d.Web.JSON(http.StatusOK, api.NgoProfileResponse{Data: n.Profile()}), nil
 }

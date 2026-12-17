@@ -103,7 +103,9 @@ export interface paths {
      * Claim an open wish (donor)
      * @description Atomically moves the wish from `Open` to `Claimed` with a conditional write, so two
      *     donors can't claim the same wish: the second gets 409. The donor is emailed the NGO
-     *     drop-off address. Gifts go to the NGO, never to the child.
+     *     drop-off address. Gifts go to the NGO, never to the child. If the NGO has not saved its
+     *     drop-off address yet, the claim still succeeds with `dropOffAvailable: false` and a
+     *     `notice`, and no email is sent.
      */
     post: operations['claimWish'];
     delete?: never;
@@ -178,6 +180,53 @@ export interface paths {
      *     redacted bucket under `thank-you/{wishId}/`; the email links it through CloudFront.
      */
     patch: operations['updateStatus'];
+    trace?: never;
+  };
+  '/ngo/profile': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * The caller's NGO profile (ngo)
+     * @description Name, city and drop-off address of the NGO in the caller's `custom:ngoId` claim.
+     *     Returns 404 until the NGO saves a profile.
+     */
+    get: operations['getNgoProfile'];
+    /**
+     * Create or update the caller's NGO profile (ngo)
+     * @description Sets the name, city and drop-off address that donors are sent after a claim.
+     */
+    put: operations['putNgoProfile'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/ngo/wishes': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * The caller's NGO wishes, by status (ngo)
+     * @description Wishes of the NGO in the caller's `custom:ngoId` claim, for the review queue
+     *     (`status=PendingReview`) and the dashboard. Without `status`, every status is listed,
+     *     grouped by status.
+     */
+    get: operations['listNgoWishes'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
     trace?: never;
   };
 }
@@ -274,8 +323,11 @@ export interface components {
       data: components['schemas']['NgoWish'];
     };
     UploadUrlRequest: {
-      /** @enum {string} */
-      contentType: 'image/jpeg' | 'image/png' | 'image/webp' | 'image/heic';
+      /**
+       * @description Textract and Rekognition read only JPEG and PNG.
+       * @enum {string}
+       */
+      contentType: 'image/jpeg' | 'image/png';
     };
     UploadUrl: {
       /** @description Random id of this upload (not the storage key). */
@@ -303,11 +355,39 @@ export interface components {
     ClaimResult: {
       wish: components['schemas']['PublicWish'];
       dropOff?: components['schemas']['DropOff'];
-      /** @description False if the confirmation email could not be sent. The claim still stands. */
+      /**
+       * @description False when the NGO has not saved its drop-off address yet. The claim still stands,
+       *     `dropOff` is absent, no email is sent and `notice` tells the donor what happens next.
+       */
+      dropOffAvailable: boolean;
+      /** @description Message for the donor when the claim needs a follow-up. */
+      notice?: string;
+      /** @description False if the confirmation email was not sent. The claim still stands. */
       emailSent: boolean;
     };
     ClaimWishResponse: {
       data: components['schemas']['ClaimResult'];
+    };
+    NgoProfile: {
+      ngoId: string;
+      name: string;
+      city: string;
+      /** @description Drop-off address donors are sent after a claim. */
+      address: string;
+      /** Format: date-time */
+      updatedAt?: string;
+    };
+    NgoProfileInput: {
+      name: string;
+      city: string;
+      address: string;
+    };
+    NgoProfileResponse: {
+      data: components['schemas']['NgoProfile'];
+    };
+    NgoWishPage: {
+      data: components['schemas']['NgoWish'][];
+      meta: components['schemas']['PageMeta'];
     };
     /** @description Fields to change. At least one is required. */
     ReviewWishRequest: {
@@ -338,6 +418,7 @@ export interface components {
       | 'forbidden'
       | 'not_found'
       | 'conflict'
+      | 'too_many_requests'
       | 'internal_error';
     FieldError: {
       field: string;
@@ -380,7 +461,7 @@ export interface components {
         'application/json': components['schemas']['Error'];
       };
     };
-    /** @description No such wish */
+    /** @description No such wish, or no NGO profile yet */
     NotFound: {
       headers: {
         [name: string]: unknown;
@@ -391,6 +472,15 @@ export interface components {
     };
     /** @description Invalid status transition, or the wish changed (for example already claimed) */
     Conflict: {
+      headers: {
+        [name: string]: unknown;
+      };
+      content: {
+        'application/json': components['schemas']['Error'];
+      };
+    };
+    /** @description Throttled by API Gateway. Retry after a short wait. */
+    TooManyRequests: {
       headers: {
         [name: string]: unknown;
       };
@@ -410,6 +500,8 @@ export interface components {
   };
   parameters: {
     WishId: string;
+    /** @description Only wishes in this status. Omit for all. */
+    NgoStatusQuery: components['schemas']['WishStatus'];
     /** @description Defaults to `Open`. `PendingReview` is not public. */
     StatusQuery: components['schemas']['PublicWishStatus'];
     CityQuery: string;
@@ -554,6 +646,7 @@ export interface operations {
       403: components['responses']['Forbidden'];
       404: components['responses']['NotFound'];
       409: components['responses']['Conflict'];
+      429: components['responses']['TooManyRequests'];
       500: components['responses']['InternalError'];
     };
   };
@@ -646,6 +739,88 @@ export interface operations {
       403: components['responses']['Forbidden'];
       404: components['responses']['NotFound'];
       409: components['responses']['Conflict'];
+      500: components['responses']['InternalError'];
+    };
+  };
+  getNgoProfile: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The NGO profile */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['NgoProfileResponse'];
+        };
+      };
+      401: components['responses']['Unauthorized'];
+      403: components['responses']['Forbidden'];
+      404: components['responses']['NotFound'];
+      500: components['responses']['InternalError'];
+    };
+  };
+  putNgoProfile: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['NgoProfileInput'];
+      };
+    };
+    responses: {
+      /** @description The saved profile */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['NgoProfileResponse'];
+        };
+      };
+      400: components['responses']['BadRequest'];
+      401: components['responses']['Unauthorized'];
+      403: components['responses']['Forbidden'];
+      500: components['responses']['InternalError'];
+    };
+  };
+  listNgoWishes: {
+    parameters: {
+      query?: {
+        /** @description Only wishes in this status. Omit for all. */
+        status?: components['parameters']['NgoStatusQuery'];
+        limit?: components['parameters']['LimitQuery'];
+        /** @description `meta.nextCursor` from the previous page. Opaque. */
+        cursor?: components['parameters']['CursorQuery'];
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page of the NGO's wishes */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['NgoWishPage'];
+        };
+      };
+      400: components['responses']['BadRequest'];
+      401: components['responses']['Unauthorized'];
+      403: components['responses']['Forbidden'];
       500: components['responses']['InternalError'];
     };
   };

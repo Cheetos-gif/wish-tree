@@ -55,6 +55,8 @@ type Store interface {
 	ListWishes(ctx context.Context, q ListQuery) (Page, error)
 	UpdateWish(ctx context.Context, u Update) (*Wish, error)
 	GetNGO(ctx context.Context, ngoID string) (*NGO, error)
+	SaveNGOProfile(ctx context.Context, n NGO) (*NGO, error)
+	ListNGOWishes(ctx context.Context, q NGOListQuery) (Page, error)
 	GetDonor(ctx context.Context, donorID string) (*Donor, error)
 	// CreateDonor fails with ErrConflict if the donor already exists.
 	CreateDonor(ctx context.Context, d Donor) error
@@ -156,12 +158,18 @@ type DonorIdentity struct {
 	Name  string
 }
 
-// ClaimResult is the outcome of a claim. NGO is nil if the NGO record is missing.
+// ClaimResult is the outcome of a claim. NGO is nil when the NGO has no usable drop-off
+// address yet; Notice then tells the donor what happens next.
 type ClaimResult struct {
 	Wish      *Wish
 	NGO       *NGO
 	EmailSent bool
+	Notice    string
 }
+
+// NoDropOffNotice is shown when a wish is claimed before its NGO saved a drop-off address.
+const NoDropOffNotice = "Your claim is saved, but this NGO hasn't added its drop-off address yet. " +
+	"Please hold on to the gift until the NGO shares it."
 
 // Claim moves Open -> Claimed with a conditional write, so only one donor can win.
 // Then it emails the donor the NGO drop-off address. An email failure does not undo the claim.
@@ -194,8 +202,14 @@ func (s *Service) Claim(ctx context.Context, wishID string, donor DonorIdentity)
 		s.log.ErrorContext(ctx, "load donor after claim", "wishId", wishID, "err", err)
 	}
 	ngo, err := s.store.GetNGO(ctx, w.NGOID)
-	if err != nil {
+	switch {
+	case errors.Is(err, ErrNotFound):
+		s.log.WarnContext(ctx, "claimed wish has no NGO profile", "wishId", wishID, "ngoId", w.NGOID)
+	case err != nil:
 		s.log.ErrorContext(ctx, "load NGO after claim", "wishId", wishID, "ngoId", w.NGOID, "err", err)
+	}
+	if ngo == nil || strings.TrimSpace(ngo.Address) == "" {
+		result.Notice = NoDropOffNotice
 		return result, nil
 	}
 	result.NGO = ngo
@@ -337,7 +351,7 @@ type StatusResult struct {
 	EmailSent *bool
 }
 
-var notePathRE = regexp.MustCompile(`^thank-you/([A-Za-z0-9_-]{1,64})/[A-Za-z0-9_-]{1,64}\.(jpg|jpeg|png|webp)$`)
+var notePathRE = regexp.MustCompile(`^thank-you/([A-Za-z0-9_-]{1,64})/[A-Za-z0-9_-]{1,64}\.(jpg|jpeg|png)$`)
 
 // UpdateStatus records gift progress: Claimed -> GiftReceived -> Delivered.
 // On Delivered the donor gets a thank-you email with the redacted note's CloudFront URL.
@@ -388,7 +402,7 @@ func (s *Service) UpdateStatus(ctx context.Context, wishID, ngoID string, to Sta
 func (s *Service) thankYouNoteURL(ctx context.Context, wishID, path string) (string, error) {
 	m := notePathRE.FindStringSubmatch(path)
 	if m == nil || m[1] != wishID {
-		return "", Invalid("thankYouNotePath", "must be thank-you/"+wishID+"/<name>.jpg|png|webp")
+		return "", Invalid("thankYouNotePath", "must be thank-you/"+wishID+"/<name>.jpg|jpeg|png")
 	}
 	ok, err := s.notes.Exists(ctx, path)
 	if err != nil {
@@ -421,7 +435,8 @@ func (s *Service) sendThankYou(ctx context.Context, w *Wish) bool {
 // trySend sends and logs failures. The status change already happened, so it never fails.
 func (s *Service) trySend(ctx context.Context, m mail.Message) bool {
 	if err := s.mailer.Send(ctx, m); err != nil {
-		s.log.ErrorContext(ctx, "send email", "subject", m.Subject, "err", err)
+		// No recipient, subject or body in the log: they hold personal data.
+		s.log.ErrorContext(ctx, "send email failed", "err", err)
 		return false
 	}
 	return true

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -379,6 +380,7 @@ func TestUpdateStatusDelivered(t *testing.T) {
 		{"note for another wish", `{"status":"Delivered","thankYouNotePath":"thank-you/w2/note-1.jpg"}`, true, http.StatusBadRequest, ""},
 		{"original letter as note", `{"status":"Delivered","thankYouNotePath":"` + secretKey + `"}`, true, http.StatusBadRequest, ""},
 		{"unknown field", `{"status":"Delivered","x":1}`, false, http.StatusBadRequest, ""},
+		{"webp note", `{"status":"Delivered","thankYouNotePath":"thank-you/w1/note-1.webp"}`, true, http.StatusBadRequest, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -386,6 +388,7 @@ func TestUpdateStatusDelivered(t *testing.T) {
 			e.seedWish("w1", wish.GiftReceived, withDonor)
 			e.db.put("Donors", wish.Donor{DonorID: donorSub, Name: "Asha", Email: donorEmail})
 			e.s3.keys[note] = tt.noteInS3
+			e.s3.keys["thank-you/w1/note-1.webp"] = tt.noteInS3
 			e.s3.keys[secretKey] = tt.noteInS3
 			res := call(t, e.api.UpdateStatus, with(ngoReq(ngoA), "w1", tt.body))
 			if res.StatusCode != tt.wantCode {
@@ -637,6 +640,8 @@ func TestUploadURL(t *testing.T) {
 		{"jpeg", `{"contentType":"image/jpeg"}`, http.StatusOK, ".jpg"},
 		{"png", `{"contentType":"image/png"}`, http.StatusOK, ".png"},
 		{"pdf rejected", `{"contentType":"application/pdf"}`, http.StatusBadRequest, ""},
+		{"webp rejected", `{"contentType":"image/webp"}`, http.StatusBadRequest, ""},
+		{"heic rejected", `{"contentType":"image/heic"}`, http.StatusBadRequest, ""},
 		{"missing body", ``, http.StatusBadRequest, ""},
 		{"extra field", `{"contentType":"image/png","key":"letters/x"}`, http.StatusBadRequest, ""},
 	}
@@ -657,6 +662,18 @@ func TestUploadURL(t *testing.T) {
 			if !strings.HasPrefix(key, "letters/"+ngoA+"/") || !strings.HasSuffix(key, tt.wantExt) {
 				t.Errorf("key = %s", key)
 			}
+			// The signature covers Content-Type, so the upload must send the same type.
+			var body struct {
+				Data struct {
+					Headers map[string]string `json:"headers"`
+				} `json:"data"`
+			}
+			if err := json.Unmarshal([]byte(res.Body), &body); err != nil {
+				t.Fatal(err)
+			}
+			if got := e.presigner.contentTypes[0]; got == "" || got != body.Data.Headers["Content-Type"] {
+				t.Errorf("signed content type %q, returned header %q", got, body.Data.Headers["Content-Type"])
+			}
 			if strings.Contains(res.Body, `"key"`) {
 				t.Errorf("response exposes the storage key: %s", res.Body)
 			}
@@ -672,5 +689,236 @@ func TestHealth(t *testing.T) {
 	res := call(t, e.api.Health, anonReq())
 	if res.StatusCode != http.StatusOK || !strings.Contains(res.Body, `"status":"ok"`) {
 		t.Fatalf("got %d %s", res.StatusCode, res.Body)
+	}
+}
+
+func TestClaimWithoutDropOffAddress(t *testing.T) {
+	tests := []struct {
+		name string
+		seed func(*env)
+	}{
+		{"no NGO profile", func(e *env) { e.seedWish("w1", wish.Open, func(m map[string]any) { m["ngoId"] = "ngo-new" }) }},
+		{"profile without address", func(e *env) {
+			e.db.put("NGOs", wish.NGO{NGOID: "ngo-new", Name: "New Home", City: "Siliguri"})
+			e.seedWish("w1", wish.Open, func(m map[string]any) { m["ngoId"] = "ngo-new" })
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t)
+			tt.seed(e)
+			res := call(t, e.api.ClaimWish, with(donorReq(), "w1", ""))
+			if res.StatusCode != http.StatusOK {
+				t.Fatalf("status = %d (body %s)", res.StatusCode, res.Body)
+			}
+			var body struct {
+				Data struct {
+					DropOffAvailable bool            `json:"dropOffAvailable"`
+					DropOff          json.RawMessage `json:"dropOff"`
+					Notice           string          `json:"notice"`
+					EmailSent        bool            `json:"emailSent"`
+				} `json:"data"`
+			}
+			if err := json.Unmarshal([]byte(res.Body), &body); err != nil {
+				t.Fatal(err)
+			}
+			d := body.Data
+			if d.DropOffAvailable || d.DropOff != nil || d.EmailSent || d.Notice != wish.NoDropOffNotice {
+				t.Errorf("unexpected body %s", res.Body)
+			}
+			if got := e.wishStatus(t, "w1"); got != wish.Claimed {
+				t.Errorf("status = %s, want Claimed", got)
+			}
+			if e.ses.count() != 0 {
+				t.Error("email sent without a drop-off address")
+			}
+		})
+	}
+}
+
+func TestClaimWithDropOffSaysAvailable(t *testing.T) {
+	e := newEnv(t)
+	e.seedWish("w1", wish.Open)
+	res := call(t, e.api.ClaimWish, with(donorReq(), "w1", ""))
+	if !strings.Contains(res.Body, `"dropOffAvailable":true`) || strings.Contains(res.Body, `"notice"`) {
+		t.Fatalf("body %s", res.Body)
+	}
+}
+
+func TestNGORoutesNeedNGOID(t *testing.T) {
+	e := newEnv(t)
+	noID := events.APIGatewayProxyRequest{RequestContext: events.APIGatewayProxyRequestContext{Authorizer: claims("staff-1", "ngo")}}
+	for name, h := range map[string]handlerFunc{
+		"uploadUrl":     e.api.UploadURL,
+		"getNgoProfile": e.api.GetNGOProfile,
+		"listNgoWishes": e.api.ListNGOWishes,
+	} {
+		t.Run(name, func(t *testing.T) {
+			res := call(t, h, with(noID, "", `{"contentType":"image/jpeg"}`))
+			if res.StatusCode != http.StatusForbidden || !strings.Contains(res.Body, "No NGO is linked") {
+				t.Fatalf("got %d %s", res.StatusCode, res.Body)
+			}
+		})
+	}
+}
+
+func TestNGOProfile(t *testing.T) {
+	const newNGO = "ngo-new"
+	e := newEnv(t)
+
+	if res := call(t, e.api.GetNGOProfile, ngoReq(newNGO)); res.StatusCode != http.StatusNotFound {
+		t.Fatalf("get before save: %d %s", res.StatusCode, res.Body)
+	}
+
+	tests := []struct {
+		name     string
+		req      events.APIGatewayProxyRequest
+		body     string
+		wantCode int
+	}{
+		{"donor can't save", donorReq(), `{"name":"X","city":"Y","address":"Z"}`, http.StatusForbidden},
+		{"missing address", ngoReq(newNGO), `{"name":"X","city":"Y"}`, http.StatusBadRequest},
+		{"blank name", ngoReq(newNGO), `{"name":"  ","city":"Y","address":"Z"}`, http.StatusBadRequest},
+		{"control character", ngoReq(newNGO), `{"name":"X\u0007","city":"Y","address":"Z"}`, http.StatusBadRequest},
+		{"too long city", ngoReq(newNGO), `{"name":"X","city":"` + strings.Repeat("c", 101) + `","address":"Z"}`, http.StatusBadRequest},
+		{"unknown field", ngoReq(newNGO), `{"name":"X","city":"Y","address":"Z","ngoId":"ngo-a"}`, http.StatusBadRequest},
+		{"saved", ngoReq(newNGO), `{"name":" Sunrise Home ","city":"Siliguri","address":"5 Demo Street\r\nSiliguri"}`, http.StatusOK},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			res := call(t, e.api.PutNGOProfile, with(tt.req, "", tt.body))
+			if res.StatusCode != tt.wantCode {
+				t.Fatalf("status = %d, want %d (body %s)", res.StatusCode, tt.wantCode, res.Body)
+			}
+		})
+	}
+
+	res := call(t, e.api.GetNGOProfile, ngoReq(newNGO))
+	var body struct {
+		Data struct {
+			NgoID, Name, City, Address string
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(res.Body), &body); err != nil || res.StatusCode != http.StatusOK {
+		t.Fatalf("get after save: %d %s", res.StatusCode, res.Body)
+	}
+	if d := body.Data; d.NgoID != newNGO || d.Name != "Sunrise Home" || d.Address != "5 Demo Street\nSiliguri" {
+		t.Errorf("profile = %+v", d)
+	}
+	if _, ok := e.db.item("NGOs", newNGO)["createdAt"]; !ok {
+		t.Error("createdAt not set on first save")
+	}
+
+	// Updating an existing NGO keeps fields the profile doesn't manage, and stays scoped to
+	// the caller's own NGO.
+	call(t, e.api.PutNGOProfile, with(ngoReq(ngoA), "", `{"name":"Hope Home","city":"Siliguri","address":"2 New Road"}`))
+	var stored wish.NGO
+	if err := attributevalue.UnmarshalMap(e.db.item("NGOs", ngoA), &stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored.Address != "2 New Road" || stored.ContactEmail != "hope@example.org" {
+		t.Errorf("stored = %+v", stored)
+	}
+	if strings.Contains(call(t, e.api.GetNGOProfile, ngoReq(ngoA)).Body, "hope@example.org") {
+		t.Error("profile response exposes the contact email")
+	}
+}
+
+func TestListNGOWishes(t *testing.T) {
+	e := newEnv(t)
+	e.seedWish("w1", wish.PendingReview)
+	tests := []struct {
+		name       string
+		query      map[string]string
+		wantCode   int
+		wantStatus string // expected key condition value for status; empty means none
+	}{
+		{"review queue", map[string]string{"status": "PendingReview"}, http.StatusOK, "PendingReview"},
+		{"all statuses", nil, http.StatusOK, ""},
+		{"bad status", map[string]string{"status": "Lost"}, http.StatusBadRequest, ""},
+		{"bad limit", map[string]string{"limit": "0"}, http.StatusBadRequest, ""},
+		{"limit too high", map[string]string{"limit": "51"}, http.StatusBadRequest, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e.db.queries = nil
+			e.db.queryFn = func(*dynamodb.QueryInput) (*dynamodb.QueryOutput, error) {
+				return &dynamodb.QueryOutput{Items: []map[string]types.AttributeValue{e.db.item("Wishes", "w1")}}, nil
+			}
+			req := ngoReq(ngoA)
+			req.QueryStringParameters = tt.query
+			res := call(t, e.api.ListNGOWishes, req)
+			if res.StatusCode != tt.wantCode {
+				t.Fatalf("status = %d, want %d (body %s)", res.StatusCode, tt.wantCode, res.Body)
+			}
+			if tt.wantCode != http.StatusOK {
+				return
+			}
+			q := e.db.queries[0]
+			if *q.IndexName != store.NGOStatusIndex {
+				t.Errorf("index = %s", *q.IndexName)
+			}
+			var values []string
+			for _, v := range q.ExpressionAttributeValues {
+				values = append(values, v.(*types.AttributeValueMemberS).Value)
+			}
+			want := []string{ngoA}
+			if tt.wantStatus != "" {
+				want = append(want, tt.wantStatus)
+			}
+			slices.Sort(values)
+			slices.Sort(want)
+			if !slices.Equal(values, want) {
+				t.Errorf("key values = %v, want %v", values, want)
+			}
+			if !strings.Contains(res.Body, `"wishId":"w1"`) || !strings.Contains(res.Body, `"status":"PendingReview"`) {
+				t.Errorf("body %s", res.Body)
+			}
+			// The NGO view has the NGO's own id, but nothing private about the child or donor.
+			for _, s := range []string{secretKey, "originalImageKey", secretName, secretSchool, secretAddress, "donorId", donorSub} {
+				if strings.Contains(res.Body, s) {
+					t.Errorf("response leaks %q", s)
+				}
+			}
+		})
+	}
+}
+
+func TestListNGOWishesCursorIsScopedToNGO(t *testing.T) {
+	e := newEnv(t)
+	e.db.queryFn = func(*dynamodb.QueryInput) (*dynamodb.QueryOutput, error) {
+		return &dynamodb.QueryOutput{LastEvaluatedKey: map[string]types.AttributeValue{
+			"wishId": &types.AttributeValueMemberS{Value: "w9"},
+			"ngoId":  &types.AttributeValueMemberS{Value: ngoA},
+			"status": &types.AttributeValueMemberS{Value: "Open"},
+		}}, nil
+	}
+	first := call(t, e.api.ListNGOWishes, ngoReq(ngoA))
+	var body struct {
+		Meta struct {
+			NextCursor string `json:"nextCursor"`
+		} `json:"meta"`
+	}
+	if err := json.Unmarshal([]byte(first.Body), &body); err != nil || body.Meta.NextCursor == "" {
+		t.Fatalf("no cursor in %s", first.Body)
+	}
+	own := ngoReq(ngoA)
+	own.QueryStringParameters = map[string]string{"cursor": body.Meta.NextCursor}
+	if res := call(t, e.api.ListNGOWishes, own); res.StatusCode != http.StatusOK {
+		t.Fatalf("own cursor: %d %s", res.StatusCode, res.Body)
+	}
+	// Another NGO can't page through ngoA's wishes with ngoA's cursor.
+	other := ngoReq(ngoB)
+	other.QueryStringParameters = map[string]string{"cursor": body.Meta.NextCursor}
+	if res := call(t, e.api.ListNGOWishes, other); res.StatusCode != http.StatusBadRequest {
+		t.Fatalf("foreign cursor: %d %s", res.StatusCode, res.Body)
+	}
+	// A board cursor (different key shape) is rejected too.
+	if res := call(t, e.api.ListNGOWishes, func() events.APIGatewayProxyRequest {
+		r := ngoReq(ngoA)
+		r.QueryStringParameters = map[string]string{"cursor": "eyJ3aXNoSWQiOiJ3MSIsInN0YXR1cyI6Ik9wZW4iLCJjaXR5IjoiWCJ9"}
+		return r
+	}()); res.StatusCode != http.StatusBadRequest {
+		t.Fatalf("board cursor: %d", res.StatusCode)
 	}
 }

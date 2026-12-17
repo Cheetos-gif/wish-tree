@@ -64,6 +64,7 @@ type NGO struct {
 	ContactEmail string `dynamodbav:"contactEmail"`
 	Address      string `dynamodbav:"address"`
 	CreatedAt    string `dynamodbav:"createdAt"`
+	UpdatedAt    string `dynamodbav:"updatedAt,omitempty"`
 }
 
 // Donor is the DynamoDB item in the Donors table.
@@ -103,6 +104,13 @@ type StateError struct{ Msg string }
 
 func (e *StateError) Error() string        { return e.Msg }
 func (e *StateError) Is(target error) bool { return target == ErrConflict }
+
+// NotFoundError is a 404 with a message safe to show the caller. errors.Is(err, ErrNotFound)
+// is true for it.
+type NotFoundError struct{ Msg string }
+
+func (e *NotFoundError) Error() string        { return e.Msg }
+func (e *NotFoundError) Is(target error) bool { return target == ErrNotFound }
 
 // Conflictf returns a *StateError.
 func Conflictf(format string, args ...any) error {

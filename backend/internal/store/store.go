@@ -19,11 +19,16 @@ import (
 	"github.com/Cheetos-gif/wish-tree/backend/internal/wish"
 )
 
-// StatusCityIndex is the Wishes GSI: partition "status", sort "city".
-const StatusCityIndex = "status-city-index"
+// Wishes GSIs.
+const (
+	// StatusCityIndex is the public board: partition "status", sort "city".
+	StatusCityIndex = "status-city-index"
+	// NGOStatusIndex is an NGO's own wishes: partition "ngoId", sort "status".
+	NGOStatusIndex = "ngoId-status-index"
+)
 
-// maxQueryPages bounds how many DynamoDB pages one board request reads to fill a page
-// when a price filter drops items.
+// maxQueryPages bounds how many DynamoDB pages one list request reads to fill a page
+// when a filter drops items.
 const maxQueryPages = 5
 
 // DynamoDB is the part of *dynamodb.Client the store uses.
@@ -157,33 +162,112 @@ func mapConditionErr(err error) error {
 	return err
 }
 
-// cursor is the GSI ExclusiveStartKey, carried opaquely between pages.
-type cursor struct {
-	WishID string `json:"wishId" dynamodbav:"wishId"`
-	Status string `json:"status" dynamodbav:"status"`
-	City   string `json:"city" dynamodbav:"city"`
-}
+// cursor is a GSI ExclusiveStartKey (the table key plus the index keys, all strings),
+// carried opaquely between pages.
+type cursor map[string]string
 
 func encodeCursor(c cursor) string {
-	b, _ := json.Marshal(c) // a struct of strings always marshals
+	b, _ := json.Marshal(c) // a map of strings always marshals
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
-func decodeCursor(s string) (cursor, error) {
+// decodeCursor accepts only a cursor with exactly the given non-empty keys.
+func decodeCursor(s string, keys []string) (cursor, error) {
 	var c cursor
 	b, err := base64.RawURLEncoding.DecodeString(s)
-	if err != nil || json.Unmarshal(b, &c) != nil || c.WishID == "" || c.Status == "" || c.City == "" {
-		return cursor{}, wish.Invalid("cursor", "invalid cursor")
+	if err != nil || json.Unmarshal(b, &c) != nil || len(c) != len(keys) {
+		return nil, wish.Invalid("cursor", "invalid cursor")
+	}
+	for _, k := range keys {
+		if c[k] == "" {
+			return nil, wish.Invalid("cursor", "invalid cursor")
+		}
 	}
 	return c, nil
 }
 
 func (c cursor) key() map[string]types.AttributeValue {
-	return map[string]types.AttributeValue{
-		"wishId": &types.AttributeValueMemberS{Value: c.WishID},
-		"status": &types.AttributeValueMemberS{Value: c.Status},
-		"city":   &types.AttributeValueMemberS{Value: c.City},
+	out := make(map[string]types.AttributeValue, len(c))
+	for k, v := range c {
+		out[k] = &types.AttributeValueMemberS{Value: v}
 	}
+	return out
+}
+
+// indexQuery is one paged query on a Wishes GSI.
+type indexQuery struct {
+	index  string
+	keys   []string // attributes of the index's LastEvaluatedKey
+	expr   expression.Expression
+	limit  int
+	cursor string
+	// matches reports whether a decoded cursor belongs to this query's filters.
+	matches func(cursor) bool
+	// keyOf builds the resume key for a returned wish.
+	keyOf func(wish.Wish) cursor
+}
+
+// queryIndex reads up to maxQueryPages DynamoDB pages to fill one API page (a filter may
+// drop items), returns exactly limit items, and a cursor that resumes after the last one.
+func (s *Store) queryIndex(ctx context.Context, q indexQuery) (wish.Page, error) {
+	if q.limit < 1 || q.limit > wish.MaxLimit {
+		return wish.Page{}, wish.Invalid("limit", fmt.Sprintf("must be between 1 and %d", wish.MaxLimit))
+	}
+	var start map[string]types.AttributeValue
+	if q.cursor != "" {
+		c, err := decodeCursor(q.cursor, q.keys)
+		if err != nil {
+			return wish.Page{}, err
+		}
+		if !q.matches(c) {
+			return wish.Page{}, wish.Invalid("cursor", "cursor does not match these filters")
+		}
+		start = c.key()
+	}
+
+	pageSize := int32(q.limit) // #nosec G115 -- bounded by wish.MaxLimit above
+	wishes := make([]wish.Wish, 0, q.limit)
+	last := start
+	for page := 0; page < maxQueryPages && len(wishes) < q.limit; page++ {
+		res, err := s.db.Query(ctx, &dynamodb.QueryInput{
+			TableName:                 aws.String(s.tables.Wishes),
+			IndexName:                 aws.String(q.index),
+			KeyConditionExpression:    q.expr.KeyCondition(),
+			FilterExpression:          q.expr.Filter(),
+			ExpressionAttributeNames:  q.expr.Names(),
+			ExpressionAttributeValues: q.expr.Values(),
+			ExclusiveStartKey:         last,
+			Limit:                     aws.Int32(pageSize),
+		})
+		if err != nil {
+			return wish.Page{}, fmt.Errorf("query %s: %w", q.index, err)
+		}
+		var items []wish.Wish
+		if err := attributevalue.UnmarshalListOfMaps(res.Items, &items); err != nil {
+			return wish.Page{}, fmt.Errorf("decode %s: %w", q.index, err)
+		}
+		wishes = append(wishes, items...)
+		last = res.LastEvaluatedKey
+		if len(last) == 0 {
+			break
+		}
+	}
+
+	out := wish.Page{Wishes: wishes}
+	if len(wishes) > q.limit {
+		// Return exactly limit items and resume right after the last one returned.
+		out.Wishes = wishes[:q.limit]
+		out.NextCursor = encodeCursor(q.keyOf(out.Wishes[q.limit-1]))
+		return out, nil
+	}
+	if len(last) > 0 {
+		var c cursor
+		if err := attributevalue.UnmarshalMap(last, &c); err != nil {
+			return wish.Page{}, fmt.Errorf("decode last key: %w", err)
+		}
+		out.NextCursor = encodeCursor(c)
+	}
+	return out, nil
 }
 
 // ListWishes queries the status-city GSI. City is a key condition; price is a filter, so
@@ -216,66 +300,74 @@ func (s *Store) ListWishes(ctx context.Context, q wish.ListQuery) (wish.Page, er
 	if err != nil {
 		return wish.Page{}, fmt.Errorf("build board query: %w", err)
 	}
+	return s.queryIndex(ctx, indexQuery{
+		index:  StatusCityIndex,
+		keys:   []string{"wishId", "status", "city"},
+		expr:   expr,
+		limit:  q.Limit,
+		cursor: q.Cursor,
+		matches: func(c cursor) bool {
+			return c["status"] == string(q.Status) && (q.City == "" || c["city"] == q.City)
+		},
+		keyOf: func(w wish.Wish) cursor {
+			return cursor{"wishId": w.WishID, "status": string(w.Status), "city": w.City}
+		},
+	})
+}
 
-	var start map[string]types.AttributeValue
-	if q.Cursor != "" {
-		c, err := decodeCursor(q.Cursor)
-		if err != nil {
-			return wish.Page{}, err
-		}
-		if c.Status != string(q.Status) || (q.City != "" && c.City != q.City) {
-			return wish.Page{}, wish.Invalid("cursor", "cursor does not match these filters")
-		}
-		start = c.key()
+// ListNGOWishes queries the ngoId-status GSI: one NGO's wishes, optionally in one status.
+func (s *Store) ListNGOWishes(ctx context.Context, q wish.NGOListQuery) (wish.Page, error) {
+	keyCond := expression.Key("ngoId").Equal(expression.Value(q.NGOID))
+	if q.Status != "" {
+		keyCond = keyCond.And(expression.Key("status").Equal(expression.Value(q.Status)))
 	}
+	expr, err := expression.NewBuilder().WithKeyCondition(keyCond).Build()
+	if err != nil {
+		return wish.Page{}, fmt.Errorf("build NGO query: %w", err)
+	}
+	return s.queryIndex(ctx, indexQuery{
+		index:  NGOStatusIndex,
+		keys:   []string{"wishId", "ngoId", "status"},
+		expr:   expr,
+		limit:  q.Limit,
+		cursor: q.Cursor,
+		matches: func(c cursor) bool {
+			return c["ngoId"] == q.NGOID && (q.Status == "" || c["status"] == string(q.Status))
+		},
+		keyOf: func(w wish.Wish) cursor {
+			return cursor{"wishId": w.WishID, "ngoId": w.NGOID, "status": string(w.Status)}
+		},
+	})
+}
 
-	if q.Limit < 1 || q.Limit > wish.MaxLimit {
-		return wish.Page{}, wish.Invalid("limit", fmt.Sprintf("must be between 1 and %d", wish.MaxLimit))
+// SaveNGOProfile sets an NGO's name, city and drop-off address, creating the item if
+// needed. Other attributes (contact email, createdAt) are kept.
+func (s *Store) SaveNGOProfile(ctx context.Context, n wish.NGO) (*wish.NGO, error) {
+	update := expression.Set(expression.Name("name"), expression.Value(n.Name)).
+		Set(expression.Name("city"), expression.Value(n.City)).
+		Set(expression.Name("address"), expression.Value(n.Address)).
+		Set(expression.Name("updatedAt"), expression.Value(n.UpdatedAt)).
+		Set(expression.Name("createdAt"), expression.IfNotExists(expression.Name("createdAt"), expression.Value(n.UpdatedAt)))
+	expr, err := expression.NewBuilder().WithUpdate(update).Build()
+	if err != nil {
+		return nil, fmt.Errorf("build NGO update: %w", err)
 	}
-	pageSize := int32(q.Limit) // #nosec G115 -- bounded by wish.MaxLimit above
-	wishes := make([]wish.Wish, 0, q.Limit)
-	last := start
-	for page := 0; page < maxQueryPages && len(wishes) < q.Limit; page++ {
-		res, err := s.db.Query(ctx, &dynamodb.QueryInput{
-			TableName:                 aws.String(s.tables.Wishes),
-			IndexName:                 aws.String(StatusCityIndex),
-			KeyConditionExpression:    expr.KeyCondition(),
-			FilterExpression:          expr.Filter(),
-			ExpressionAttributeNames:  expr.Names(),
-			ExpressionAttributeValues: expr.Values(),
-			ExclusiveStartKey:         last,
-			Limit:                     aws.Int32(pageSize),
-		})
-		if err != nil {
-			return wish.Page{}, fmt.Errorf("query board: %w", err)
-		}
-		var items []wish.Wish
-		if err := attributevalue.UnmarshalListOfMaps(res.Items, &items); err != nil {
-			return wish.Page{}, fmt.Errorf("decode board: %w", err)
-		}
-		wishes = append(wishes, items...)
-		last = res.LastEvaluatedKey
-		if len(last) == 0 {
-			break
-		}
+	res, err := s.db.UpdateItem(ctx, &dynamodb.UpdateItemInput{
+		TableName:                 aws.String(s.tables.NGOs),
+		Key:                       map[string]types.AttributeValue{"ngoId": &types.AttributeValueMemberS{Value: n.NGOID}},
+		UpdateExpression:          expr.Update(),
+		ExpressionAttributeNames:  expr.Names(),
+		ExpressionAttributeValues: expr.Values(),
+		ReturnValues:              types.ReturnValueAllNew,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("save NGO %s: %w", n.NGOID, err)
 	}
-
-	out := wish.Page{Wishes: wishes}
-	if len(wishes) > q.Limit {
-		// Return exactly Limit items and resume right after the last one returned.
-		out.Wishes = wishes[:q.Limit]
-		lw := out.Wishes[q.Limit-1]
-		out.NextCursor = encodeCursor(cursor{WishID: lw.WishID, Status: string(lw.Status), City: lw.City})
-		return out, nil
+	var out wish.NGO
+	if err := attributevalue.UnmarshalMap(res.Attributes, &out); err != nil {
+		return nil, fmt.Errorf("decode NGO %s: %w", n.NGOID, err)
 	}
-	if len(last) > 0 {
-		var c cursor
-		if err := attributevalue.UnmarshalMap(last, &c); err != nil {
-			return wish.Page{}, fmt.Errorf("decode last key: %w", err)
-		}
-		out.NextCursor = encodeCursor(c)
-	}
-	return out, nil
+	return &out, nil
 }
 
 // S3 is the part of *s3.Client used to check the redacted bucket.

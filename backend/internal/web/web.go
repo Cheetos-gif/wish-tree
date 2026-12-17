@@ -67,16 +67,21 @@ func errorBody(code api.ErrorCode, msg string, details ...api.FieldError) api.Er
 func (r Responder) Error(ctx context.Context, err error) Response {
 	var ve *wish.ValidationError
 	var se *wish.StateError
+	var nf *wish.NotFoundError
 	switch {
 	case errors.As(err, &ve):
 		return r.JSON(http.StatusBadRequest, errorBody(api.ErrorCodeValidationError, ve.Error(),
 			api.FieldError{Field: ve.Field, Message: ve.Message}))
 	case errors.Is(err, auth.ErrUnauthenticated):
 		return r.JSON(http.StatusUnauthorized, errorBody(api.ErrorCodeUnauthorized, "Sign in first"))
+	case errors.Is(err, auth.ErrNoNGO):
+		return r.JSON(http.StatusForbidden, errorBody(api.ErrorCodeForbidden, "No NGO is linked to your account yet. Ask an admin to set it."))
 	case errors.Is(err, auth.ErrWrongGroup):
 		return r.JSON(http.StatusForbidden, errorBody(api.ErrorCodeForbidden, "Your account can't do this"))
 	case errors.Is(err, wish.ErrForbidden):
 		return r.JSON(http.StatusForbidden, errorBody(api.ErrorCodeForbidden, "This wish belongs to another NGO"))
+	case errors.As(err, &nf):
+		return r.JSON(http.StatusNotFound, errorBody(api.ErrorCodeNotFound, nf.Msg))
 	case errors.Is(err, wish.ErrNotFound):
 		return r.JSON(http.StatusNotFound, errorBody(api.ErrorCodeNotFound, "Wish not found"))
 	case errors.As(err, &se):

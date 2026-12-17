@@ -10,9 +10,12 @@ info:
     Conventions
     - Success bodies use a `data` envelope; lists add `meta` for cursor pagination.
     - Errors always use the `Error` schema: `{ "error": { "code", "message", "details"? } }`.
-    - Signed-in routes need a Cognito ID token in the `Authorization` header. API Gateway checks
-      the token; each Lambda checks the `cognito:groups` claim (`ngo` or `donor`) and returns
-      403 for the wrong group.
+    - Signed-in routes need a Cognito ID token (not the access token) in the `Authorization`
+      header. API Gateway checks the token; each Lambda checks the `cognito:groups` claim
+      (`ngo` or `donor`) and returns 403 for the wrong group. NGO routes also need the
+      `custom:ngoId` claim, which only an admin can set.
+    - New sign-ups join the `donor` group automatically. NGO staff are added to `ngo` by an admin.
+    - API Gateway throttles the whole stage and the claim route harder. Throttled calls get 429.
     - Public responses never contain the original letter key, the donor id, or any private
       fields about the child (name, school, address).
 
@@ -143,7 +146,9 @@ paths:
       description: |
         Atomically moves the wish from `Open` to `Claimed` with a conditional write, so two
         donors can't claim the same wish: the second gets 409. The donor is emailed the NGO
-        drop-off address. Gifts go to the NGO, never to the child.
+        drop-off address. Gifts go to the NGO, never to the child. If the NGO has not saved its
+        drop-off address yet, the claim still succeeds with `dropOffAvailable: false` and a
+        `notice`, and no email is sent.
       responses:
         '200':
           description: Claimed
@@ -161,6 +166,8 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -263,6 +270,85 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /ngo/profile:
+    get:
+      operationId: getNgoProfile
+      tags: [ngo]
+      summary: The caller's NGO profile (ngo)
+      description: |
+        Name, city and drop-off address of the NGO in the caller's `custom:ngoId` claim.
+        Returns 404 until the NGO saves a profile.
+      responses:
+        '200':
+          description: The NGO profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NgoProfileResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    put:
+      operationId: putNgoProfile
+      tags: [ngo]
+      summary: Create or update the caller's NGO profile (ngo)
+      description: Sets the name, city and drop-off address that donors are sent after a claim.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NgoProfileInput'
+      responses:
+        '200':
+          description: The saved profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NgoProfileResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /ngo/wishes:
+    get:
+      operationId: listNgoWishes
+      tags: [ngo]
+      summary: The caller's NGO wishes, by status (ngo)
+      description: |
+        Wishes of the NGO in the caller's `custom:ngoId` claim, for the review queue
+        (`status=PendingReview`) and the dashboard. Without `status`, every status is listed,
+        grouped by status.
+      parameters:
+        - $ref: '#/components/parameters/NgoStatusQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - $ref: '#/components/parameters/CursorQuery'
+      responses:
+        '200':
+          description: One page of the NGO's wishes
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NgoWishPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
 components:
   securitySchemes:
     cognito:
@@ -279,6 +365,13 @@ components:
       schema:
         type: string
         pattern: '^[A-Za-z0-9_-]{1,64}$'
+    NgoStatusQuery:
+      name: status
+      in: query
+      required: false
+      description: Only wishes in this status. Omit for all.
+      schema:
+        $ref: '#/components/schemas/WishStatus'
     StatusQuery:
       name: status
       in: query
@@ -348,13 +441,19 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
     NotFound:
-      description: No such wish
+      description: No such wish, or no NGO profile yet
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
     Conflict:
       description: Invalid status transition, or the wish changed (for example already claimed)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    TooManyRequests:
+      description: Throttled by API Gateway. Retry after a short wait.
       content:
         application/json:
           schema:
@@ -523,7 +622,8 @@ components:
       properties:
         contentType:
           type: string
-          enum: [image/jpeg, image/png, image/webp, image/heic]
+          description: Textract and Rekognition read only JPEG and PNG.
+          enum: [image/jpeg, image/png]
 
     UploadUrl:
       type: object
@@ -568,15 +668,23 @@ components:
 
     ClaimResult:
       type: object
-      required: [wish, emailSent]
+      required: [wish, emailSent, dropOffAvailable]
       properties:
         wish:
           $ref: '#/components/schemas/PublicWish'
         dropOff:
           $ref: '#/components/schemas/DropOff'
+        dropOffAvailable:
+          type: boolean
+          description: |
+            False when the NGO has not saved its drop-off address yet. The claim still stands,
+            `dropOff` is absent, no email is sent and `notice` tells the donor what happens next.
+        notice:
+          type: string
+          description: Message for the donor when the claim needs a follow-up.
         emailSent:
           type: boolean
-          description: False if the confirmation email could not be sent. The claim still stands.
+          description: False if the confirmation email was not sent. The claim still stands.
 
     ClaimWishResponse:
       type: object
@@ -584,6 +692,59 @@ components:
       properties:
         data:
           $ref: '#/components/schemas/ClaimResult'
+
+    NgoProfile:
+      type: object
+      required: [ngoId, name, city, address]
+      properties:
+        ngoId:
+          type: string
+        name:
+          type: string
+        city:
+          type: string
+        address:
+          type: string
+          description: Drop-off address donors are sent after a claim.
+        updatedAt:
+          type: string
+          format: date-time
+
+    NgoProfileInput:
+      type: object
+      required: [name, city, address]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        city:
+          type: string
+          minLength: 1
+          maxLength: 100
+        address:
+          type: string
+          minLength: 1
+          maxLength: 500
+
+    NgoProfileResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/NgoProfile'
+
+    NgoWishPage:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/NgoWish'
+        meta:
+          $ref: '#/components/schemas/PageMeta'
 
     ReviewWishRequest:
       type: object
@@ -623,7 +784,7 @@ components:
         thankYouNotePath:
           type: string
           maxLength: 200
-          pattern: '^thank-you/[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_-]{1,64}\.(jpg|jpeg|png|webp)$'
+          pattern: '^thank-you/[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_-]{1,64}\.(jpg|jpeg|png)$'
           description: Key of the redacted thank-you image in the redacted bucket. Only with Delivered.
 
     StatusResult:
@@ -651,6 +812,7 @@ components:
         - forbidden
         - not_found
         - conflict
+        - too_many_requests
         - internal_error
 
     FieldError:
