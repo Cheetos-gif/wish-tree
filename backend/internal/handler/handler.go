@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/aws/aws-lambda-go/events"
-	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 
 	"github.com/Cheetos-gif/wish-tree/backend/internal/api"
@@ -37,12 +36,17 @@ type Wishes interface {
 	UpdateStatus(ctx context.Context, wishID, ngoID string, to wish.Status, notePath *string) (wish.StatusResult, error)
 	ListForNGO(ctx context.Context, q wish.NGOListQuery) (wish.Page, error)
 	Profile(ctx context.Context, ngoID string) (*wish.NGO, error)
-	SaveProfile(ctx context.Context, ngoID string, in api.NgoProfileInput) (*wish.NGO, error)
+	SaveProfile(ctx context.Context, ngoID string, in api.NgoProfileInput) (*wish.NGO, int, error)
+	Reject(ctx context.Context, wishID, ngoID string, reason api.RejectReason) (*wish.Wish, error)
+	NGOWish(ctx context.Context, wishID, ngoID string) (*wish.Wish, string, error)
+	CheckThankYouUpload(ctx context.Context, wishID, ngoID string) error
+	MyWishes(ctx context.Context, q wish.DonorListQuery) (wish.Page, error)
+	MyWish(ctx context.Context, wishID, donorID string) (*wish.Wish, *wish.NGO, error)
 }
 
-// Presigner signs S3 PUT URLs (implemented by *s3.PresignClient).
+// Presigner signs S3 POST forms (implemented by *s3.PresignClient).
 type Presigner interface {
-	PresignPutObject(ctx context.Context, in *s3.PutObjectInput, optFns ...func(*s3.PresignOptions)) (*v4.PresignedHTTPRequest, error)
+	PresignPostObject(ctx context.Context, in *s3.PutObjectInput, optFns ...func(*s3.PresignPostOptions)) (*s3.PresignedPostRequest, error)
 }
 
 // Deps are the handlers' dependencies.
@@ -80,16 +84,23 @@ func (a *API) Health(context.Context, Request) (Response, error) {
 	return a.d.Web.JSON(http.StatusOK, api.Health{Status: api.Ok, Service: "wish-tree", Time: a.d.Now().UTC()}), nil
 }
 
-// UploadURLTTL is how long an upload URL stays valid.
+// UploadURLTTL is how long an upload form stays valid.
 const UploadURLTTL = 5 * time.Minute
+
+// MaxUploadBytes is the largest photo S3 accepts through the form (10 MB).
+const MaxUploadBytes = 10 << 20
 
 var extensions = map[api.UploadUrlRequestContentType]string{
 	api.Imagejpeg: "jpg",
 	api.Imagepng:  "png",
 }
 
-// UploadURL (ngo): presigned PUT for one letter photo at letters/{ngoId}/{uploadId}.{ext}.
-// The pipeline reads the NGO from the key. The key itself is not returned.
+// UploadURL (ngo): a presigned POST form for one photo in the private bucket.
+//   - letter: letters/{ngoId}/{uploadId}.{ext}. The pipeline reads the NGO from the key.
+//   - thankYou: thank-you/{ngoId}/{wishId}/{uploadId}.{ext}. The pipeline writes the
+//     redacted copy to thank-you/{wishId}/{uploadId}.{ext} in the public bucket.
+//
+// The policy pins the key, the content type and the size. Original keys are not returned.
 func (a *API) UploadURL(ctx context.Context, req Request) (Response, error) {
 	caller, err := auth.Require(req, auth.NGO)
 	if err != nil {
@@ -103,25 +114,63 @@ func (a *API) UploadURL(ctx context.Context, req Request) (Response, error) {
 	if !ok {
 		return a.d.Web.Error(ctx, wish.Invalid("contentType", "must be image/jpeg or image/png")), nil
 	}
+	purpose := api.Letter
+	if in.Purpose != nil {
+		purpose = *in.Purpose
+	}
 	uploadID, err := newUUID()
 	if err != nil {
 		return a.d.Web.Error(ctx, fmt.Errorf("upload id: %w", err)), nil
 	}
-	key := fmt.Sprintf("letters/%s/%s.%s", caller.NGOID, uploadID, ext)
+	var key, notePath string
+	switch purpose {
+	case api.Letter:
+		if in.WishId != nil {
+			return a.d.Web.Error(ctx, wish.Invalid("wishId", "only allowed with purpose thankYou")), nil
+		}
+		key = fmt.Sprintf("letters/%s/%s.%s", caller.NGOID, uploadID, ext)
+	case api.ThankYou:
+		if in.WishId == nil || !wishIDRE.MatchString(*in.WishId) {
+			return a.d.Web.Error(ctx, wish.Invalid("wishId", "required with purpose thankYou")), nil
+		}
+		if err := a.d.Wishes.CheckThankYouUpload(ctx, *in.WishId, caller.NGOID); err != nil {
+			return a.d.Web.Error(ctx, err), nil
+		}
+		key = fmt.Sprintf("thank-you/%s/%s/%s.%s", caller.NGOID, *in.WishId, uploadID, ext)
+		notePath = fmt.Sprintf("thank-you/%s/%s.%s", *in.WishId, uploadID, ext)
+	default:
+		return a.d.Web.Error(ctx, wish.Invalid("purpose", "must be letter or thankYou")), nil
+	}
 	contentType := string(in.ContentType)
-	signed, err := a.d.Presigner.PresignPutObject(ctx,
-		&s3.PutObjectInput{Bucket: &a.d.LettersBucket, Key: &key, ContentType: &contentType},
-		s3.WithPresignExpires(UploadURLTTL))
+	form, err := a.d.Presigner.PresignPostObject(ctx,
+		&s3.PutObjectInput{Bucket: &a.d.LettersBucket, Key: &key},
+		func(o *s3.PresignPostOptions) {
+			o.Expires = UploadURLTTL
+			o.Conditions = []any{
+				[]any{"content-length-range", 1, MaxUploadBytes},
+				map[string]string{"Content-Type": contentType},
+			}
+		})
 	if err != nil {
 		return a.d.Web.Error(ctx, fmt.Errorf("presign upload: %w", err)), nil
 	}
-	return a.d.Web.JSON(http.StatusOK, api.UploadUrlResponse{Data: api.UploadUrl{
+	fields := make(map[string]string, len(form.Values)+1)
+	for k, v := range form.Values {
+		fields[k] = v
+	}
+	fields["Content-Type"] = contentType // signed by the policy above, so S3 checks it
+	out := api.UploadUrl{
 		UploadId:  uploadID,
-		UploadUrl: signed.URL,
-		Method:    api.PUT,
-		Headers:   map[string]string{"Content-Type": contentType},
+		UploadUrl: form.URL,
+		Method:    api.POST,
+		Fields:    fields,
+		MaxBytes:  MaxUploadBytes,
 		ExpiresIn: int(UploadURLTTL.Seconds()),
-	}}), nil
+	}
+	if notePath != "" {
+		out.ThankYouNotePath = &notePath
+	}
+	return a.d.Web.JSON(http.StatusOK, api.UploadUrlResponse{Data: out}), nil
 }
 
 func newUUID() (string, error) {
@@ -340,9 +389,92 @@ func (a *API) PutNGOProfile(ctx context.Context, req Request) (Response, error) 
 	if err := web.DecodeJSON(req, &in); err != nil {
 		return a.d.Web.Error(ctx, err), nil
 	}
-	n, err := a.d.Wishes.SaveProfile(ctx, caller.NGOID, in)
+	n, notified, err := a.d.Wishes.SaveProfile(ctx, caller.NGOID, in)
 	if err != nil {
 		return a.d.Web.Error(ctx, err), nil
 	}
-	return a.d.Web.JSON(http.StatusOK, api.NgoProfileResponse{Data: n.Profile()}), nil
+	return a.d.Web.JSON(http.StatusOK, api.NgoProfileSaveResponse{Data: n.Profile(), NotifiedDonors: notified}), nil
+}
+
+// RejectWish (ngo, owner): PendingReview -> Rejected, and the original letter is deleted.
+func (a *API) RejectWish(ctx context.Context, req Request) (Response, error) {
+	caller, err := auth.Require(req, auth.NGO)
+	if err != nil {
+		return a.d.Web.Error(ctx, err), nil
+	}
+	id, err := wishID(req)
+	if err != nil {
+		return a.d.Web.Error(ctx, err), nil
+	}
+	var in api.RejectWishRequest
+	if err := web.DecodeJSON(req, &in); err != nil {
+		return a.d.Web.Error(ctx, err), nil
+	}
+	w, err := a.d.Wishes.Reject(ctx, id, caller.NGOID, in.Reason)
+	if err != nil {
+		return a.d.Web.Error(ctx, err), nil
+	}
+	return a.d.Web.JSON(http.StatusOK, api.NgoWishResponse{Data: w.ForNGO()}), nil
+}
+
+// GetNGOWish (ngo, owner): one wish in any status, with a short-lived original letter URL.
+func (a *API) GetNGOWish(ctx context.Context, req Request) (Response, error) {
+	caller, err := auth.Require(req, auth.NGO)
+	if err != nil {
+		return a.d.Web.Error(ctx, err), nil
+	}
+	id, err := wishID(req)
+	if err != nil {
+		return a.d.Web.Error(ctx, err), nil
+	}
+	w, letterURL, err := a.d.Wishes.NGOWish(ctx, id, caller.NGOID)
+	if err != nil {
+		return a.d.Web.Error(ctx, err), nil
+	}
+	out := w.ForNGO()
+	if letterURL != "" {
+		out.OriginalLetterUrl = &letterURL
+	}
+	res := a.d.Web.JSON(http.StatusOK, api.NgoWishResponse{Data: out})
+	res.Headers["Cache-Control"] = "no-store" // the letter URL must not be cached
+	return res, nil
+}
+
+// ListMyWishes (donor): the wishes the caller claimed, newest first.
+func (a *API) ListMyWishes(ctx context.Context, req Request) (Response, error) {
+	caller, err := auth.Require(req, auth.Donor)
+	if err != nil {
+		return a.d.Web.Error(ctx, err), nil
+	}
+	q := req.QueryStringParameters
+	lq := wish.DonorListQuery{DonorID: caller.Sub, Cursor: q["cursor"]}
+	if lq.Limit, err = parseLimit(q); err != nil {
+		return a.d.Web.Error(ctx, err), nil
+	}
+	page, err := a.d.Wishes.MyWishes(ctx, lq)
+	if err != nil {
+		return a.d.Web.Error(ctx, err), nil
+	}
+	out := api.DonorWishPage{Data: make([]api.DonorWish, 0, len(page.Wishes)), Meta: pageMeta(page.NextCursor)}
+	for i := range page.Wishes {
+		out.Data = append(out.Data, page.Wishes[i].ForDonor(nil))
+	}
+	return a.d.Web.JSON(http.StatusOK, out), nil
+}
+
+// GetMyWish (donor): one claimed wish with progress and the drop-off address.
+func (a *API) GetMyWish(ctx context.Context, req Request) (Response, error) {
+	caller, err := auth.Require(req, auth.Donor)
+	if err != nil {
+		return a.d.Web.Error(ctx, err), nil
+	}
+	id, err := wishID(req)
+	if err != nil {
+		return a.d.Web.Error(ctx, err), nil
+	}
+	w, ngo, err := a.d.Wishes.MyWish(ctx, id, caller.Sub)
+	if err != nil {
+		return a.d.Web.Error(ctx, err), nil
+	}
+	return a.d.Web.JSON(http.StatusOK, api.DonorWishResponse{Data: w.ForDonor(ngo)}), nil
 }

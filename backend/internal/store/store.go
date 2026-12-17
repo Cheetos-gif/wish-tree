@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/attributevalue"
 	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
@@ -25,6 +27,9 @@ const (
 	StatusCityIndex = "status-city-index"
 	// NGOStatusIndex is an NGO's own wishes: partition "ngoId", sort "status".
 	NGOStatusIndex = "ngoId-status-index"
+	// DonorClaimedIndex is a donor's claimed wishes: partition "donorId", sort "claimedAt".
+	// Sparse: only claimed wishes have a donorId.
+	DonorClaimedIndex = "donorId-claimedAt-index"
 )
 
 // maxQueryPages bounds how many DynamoDB pages one list request reads to fill a page
@@ -205,6 +210,8 @@ type indexQuery struct {
 	matches func(cursor) bool
 	// keyOf builds the resume key for a returned wish.
 	keyOf func(wish.Wish) cursor
+	// newestFirst reads the index sort key in descending order.
+	newestFirst bool
 }
 
 // queryIndex reads up to maxQueryPages DynamoDB pages to fill one API page (a filter may
@@ -238,6 +245,7 @@ func (s *Store) queryIndex(ctx context.Context, q indexQuery) (wish.Page, error)
 			ExpressionAttributeValues: q.expr.Values(),
 			ExclusiveStartKey:         last,
 			Limit:                     aws.Int32(pageSize),
+			ScanIndexForward:          aws.Bool(!q.newestFirst),
 		})
 		if err != nil {
 			return wish.Page{}, fmt.Errorf("query %s: %w", q.index, err)
@@ -340,6 +348,31 @@ func (s *Store) ListNGOWishes(ctx context.Context, q wish.NGOListQuery) (wish.Pa
 	})
 }
 
+// ListDonorWishes queries the donorId-claimedAt GSI: one donor's claims, newest first.
+func (s *Store) ListDonorWishes(ctx context.Context, q wish.DonorListQuery) (wish.Page, error) {
+	expr, err := expression.NewBuilder().
+		WithKeyCondition(expression.Key("donorId").Equal(expression.Value(q.DonorID))).Build()
+	if err != nil {
+		return wish.Page{}, fmt.Errorf("build donor query: %w", err)
+	}
+	return s.queryIndex(ctx, indexQuery{
+		index:       DonorClaimedIndex,
+		keys:        []string{"wishId", "donorId", "claimedAt"},
+		expr:        expr,
+		limit:       q.Limit,
+		cursor:      q.Cursor,
+		newestFirst: true,
+		matches:     func(c cursor) bool { return c["donorId"] == q.DonorID },
+		keyOf: func(w wish.Wish) cursor {
+			c := cursor{"wishId": w.WishID, "donorId": q.DonorID}
+			if w.ClaimedAt != nil {
+				c["claimedAt"] = *w.ClaimedAt
+			}
+			return c
+		},
+	})
+}
+
 // SaveNGOProfile sets an NGO's name, city and drop-off address, creating the item if
 // needed. Other attributes (contact email, createdAt) are kept.
 func (s *Store) SaveNGOProfile(ctx context.Context, n wish.NGO) (*wish.NGO, error) {
@@ -397,4 +430,47 @@ func (o *Objects) Exists(ctx context.Context, key string) (bool, error) {
 		return false, nil
 	}
 	return false, fmt.Errorf("head %s: %w", key, err)
+}
+
+// LettersS3 is the part of *s3.Client used on the private letters bucket.
+type LettersS3 interface {
+	DeleteObject(ctx context.Context, in *s3.DeleteObjectInput, optFns ...func(*s3.Options)) (*s3.DeleteObjectOutput, error)
+}
+
+// GetPresigner signs S3 GET URLs (implemented by *s3.PresignClient).
+type GetPresigner interface {
+	PresignGetObject(ctx context.Context, in *s3.GetObjectInput, optFns ...func(*s3.PresignOptions)) (*v4.PresignedHTTPRequest, error)
+}
+
+// LetterURLTTL is how long a presigned URL of an original letter stays valid.
+const LetterURLTTL = 5 * time.Minute
+
+// Letters implements wish.Letters on the private bucket.
+type Letters struct {
+	s3      LettersS3
+	presign GetPresigner
+	bucket  string
+}
+
+// NewLetters returns Letters for bucket.
+func NewLetters(client LettersS3, presign GetPresigner, bucket string) *Letters {
+	return &Letters{s3: client, presign: presign, bucket: bucket}
+}
+
+// URL returns a presigned GET URL for key, valid for LetterURLTTL.
+func (l *Letters) URL(ctx context.Context, key string) (string, error) {
+	req, err := l.presign.PresignGetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(l.bucket), Key: aws.String(key)},
+		s3.WithPresignExpires(LetterURLTTL))
+	if err != nil {
+		return "", fmt.Errorf("presign letter: %w", err)
+	}
+	return req.URL, nil
+}
+
+// Delete removes key. S3 reports success for a missing key too.
+func (l *Letters) Delete(ctx context.Context, key string) error {
+	if _, err := l.s3.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String(l.bucket), Key: aws.String(key)}); err != nil {
+		return fmt.Errorf("delete letter: %w", err)
+	}
+	return nil
 }

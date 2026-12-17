@@ -72,6 +72,23 @@ const NGO_INDEX_ATTRIBUTES = [
   'claimedAt',
   'giftReceivedAt',
   'deliveredAt',
+  'rejectReason',
+];
+
+/** Attributes the donorId-claimedAt index copies: what the donor view (DonorWish) needs. */
+const DONOR_INDEX_ATTRIBUTES = [
+  'status',
+  'city',
+  'wishText',
+  'childAge',
+  'giftIdea',
+  'giftPrice',
+  'redactedImageUrl',
+  'thankYouNoteUrl',
+  'createdAt',
+  'updatedAt',
+  'giftReceivedAt',
+  'deliveredAt',
 ];
 
 export class WishTreeStack extends Stack {
@@ -179,6 +196,15 @@ export class WishTreeStack extends Stack {
       projectionType: dynamodb.ProjectionType.INCLUDE,
       nonKeyAttributes: NGO_INDEX_ATTRIBUTES,
     });
+    // A donor's claimed wishes, newest first (My wishes). Sparse: only claimed wishes have
+    // a donorId. Added before the first deploy: a new GSI on a live table needs a backfill.
+    wishesTable.addGlobalSecondaryIndex({
+      indexName: 'donorId-claimedAt-index',
+      partitionKey: { name: 'donorId', type: dynamodb.AttributeType.STRING },
+      sortKey: { name: 'claimedAt', type: dynamodb.AttributeType.STRING },
+      projectionType: dynamodb.ProjectionType.INCLUDE,
+      nonKeyAttributes: DONOR_INDEX_ATTRIBUTES,
+    });
     const ngosTable = new dynamodb.Table(this, 'NgosTable', {
       tableName: 'NGOs',
       partitionKey: { name: 'ngoId', type: dynamodb.AttributeType.STRING },
@@ -212,10 +238,11 @@ export class WishTreeStack extends Stack {
       objectOwnership: s3.ObjectOwnership.BUCKET_OWNER_ENFORCED,
       cors: [
         {
-          // Browser uploads with the presigned URL. The signature covers Content-Type.
-          allowedMethods: [s3.HttpMethods.PUT],
+          // Browser uploads with the presigned POST form. The policy pins the key, the
+          // content type and the size (10 MB).
+          allowedMethods: [s3.HttpMethods.POST],
           allowedOrigins: [props.frontendOrigin],
-          allowedHeaders: ['Content-Type'],
+          allowedHeaders: [],
           maxAge: 600,
         },
       ],
@@ -284,6 +311,10 @@ export class WishTreeStack extends Stack {
     const listNgoWishesFn = goFn('ListNgoWishesFn', 'listNgoWishes');
     const getNgoProfileFn = goFn('GetNgoProfileFn', 'getNgoProfile');
     const putNgoProfileFn = goFn('PutNgoProfileFn', 'putNgoProfile');
+    const rejectWishFn = goFn('RejectWishFn', 'rejectWish');
+    const getNgoWishFn = goFn('GetNgoWishFn', 'getNgoWish');
+    const listMyWishesFn = goFn('ListMyWishesFn', 'listMyWishes');
+    const getMyWishFn = goFn('GetMyWishFn', 'getMyWish');
 
     // AI pipeline stays on Node.js (separate scope).
     const pipelineFn = new nodejs.NodejsFunction(this, 'PipelineFn', {
@@ -315,8 +346,14 @@ export class WishTreeStack extends Stack {
       resources: [senderIdentity.emailIdentityArn, ...sesRecipientArns],
     });
 
-    // Presigned PUT for letters/{ngoId}/{uploadId}.{ext}: the URL is signed with this role.
-    allow(uploadUrlFn, ['s3:PutObject'], [lettersBucket.arnForObjects('letters/*')]);
+    // Presigned POST for letters/{ngoId}/... and thank-you/{ngoId}/...: signed with this role.
+    allow(
+      uploadUrlFn,
+      ['s3:PutObject'],
+      [lettersBucket.arnForObjects('letters/*'), lettersBucket.arnForObjects('thank-you/*')],
+    );
+    // A thank-you upload checks the wish is the caller's and claimed.
+    allow(uploadUrlFn, ['dynamodb:GetItem'], [wishesTable.tableArn]);
     allow(listWishesFn, ['dynamodb:Query'], [indexArn('status-city-index')]);
     allow(getWishFn, ['dynamodb:GetItem'], [wishesTable.tableArn]);
     allow(claimWishFn, ['dynamodb:GetItem', 'dynamodb:UpdateItem'], [wishesTable.tableArn]);
@@ -333,12 +370,29 @@ export class WishTreeStack extends Stack {
     updateStatusFn.addToRolePolicy(sendEmail); // thank-you email
     allow(listNgoWishesFn, ['dynamodb:Query'], [indexArn('ngoId-status-index')]);
     allow(getNgoProfileFn, ['dynamodb:GetItem'], [ngosTable.tableArn]);
-    allow(putNgoProfileFn, ['dynamodb:UpdateItem'], [ngosTable.tableArn]);
+    // Saving an address emails donors of Claimed wishes: read the old profile, list the
+    // NGO's claimed wishes, look up each donor.
+    allow(putNgoProfileFn, ['dynamodb:GetItem', 'dynamodb:UpdateItem'], [ngosTable.tableArn]);
+    allow(putNgoProfileFn, ['dynamodb:Query'], [indexArn('ngoId-status-index')]);
+    allow(putNgoProfileFn, ['dynamodb:GetItem'], [donorsTable.tableArn]);
+    putNgoProfileFn.addToRolePolicy(sendEmail); // drop-off address update
+    allow(rejectWishFn, ['dynamodb:GetItem', 'dynamodb:UpdateItem'], [wishesTable.tableArn]);
+    // A rejected letter's original photo is deleted.
+    allow(rejectWishFn, ['s3:DeleteObject'], [lettersBucket.arnForObjects('letters/*')]);
+    allow(getNgoWishFn, ['dynamodb:GetItem'], [wishesTable.tableArn]);
+    // Presigned GET of the original letter for the review screen.
+    allow(getNgoWishFn, ['s3:GetObject'], [lettersBucket.arnForObjects('letters/*')]);
+    allow(listMyWishesFn, ['dynamodb:Query'], [indexArn('donorId-claimedAt-index')]);
+    allow(getMyWishFn, ['dynamodb:GetItem'], [wishesTable.tableArn, ngosTable.tableArn]);
 
     // AI pipeline (teammate's scope): only what the TODO in pipeline.ts needs. Read the
     // uploaded letter, write the redacted image, create the wish, read its NGO. Add actions
     // here explicitly if the pipeline grows; don't go back to the broad grant* helpers.
-    allow(pipelineFn, ['s3:GetObject'], [lettersBucket.arnForObjects('letters/*')]);
+    allow(
+      pipelineFn,
+      ['s3:GetObject'],
+      [lettersBucket.arnForObjects('letters/*'), lettersBucket.arnForObjects('thank-you/*')],
+    );
     allow(pipelineFn, ['s3:PutObject'], [redactedBucket.arnForObjects('*')]);
     allow(pipelineFn, ['dynamodb:PutItem'], [wishesTable.tableArn]);
     allow(pipelineFn, ['dynamodb:GetItem'], [ngosTable.tableArn]);
@@ -362,11 +416,18 @@ export class WishTreeStack extends Stack {
       }),
     );
 
-    // Pipeline trigger: new object in the private bucket's letters/ prefix
+    // Pipeline triggers: new letters, and thank-you notes to redact into the public bucket
+    // (see the contract in backend/src/handlers/pipeline.ts).
     pipelineFn.addEventSource(
       new eventSources.S3EventSource(lettersBucket, {
         events: [s3.EventType.OBJECT_CREATED],
         filters: [{ prefix: 'letters/' }],
+      }),
+    );
+    pipelineFn.addEventSource(
+      new eventSources.S3EventSource(lettersBucket, {
+        events: [s3.EventType.OBJECT_CREATED],
+        filters: [{ prefix: 'thank-you/' }],
       }),
     );
 
@@ -383,6 +444,10 @@ export class WishTreeStack extends Stack {
       listNgoWishes: listNgoWishesFn,
       getNgoProfile: getNgoProfileFn,
       putNgoProfile: putNgoProfileFn,
+      rejectWish: rejectWishFn,
+      getNgoWish: getNgoWishFn,
+      listMyWishes: listMyWishesFn,
+      getMyWish: getMyWishFn,
     };
     const api = new apigw.SpecRestApi(this, 'Api', {
       restApiName: 'wish-tree-api',
@@ -486,6 +551,8 @@ export class WishTreeStack extends Stack {
       uploadUrlFn,
       updateStatusFn,
       pipelineFn,
+      rejectWishFn,
+      getNgoWishFn,
     });
 
     // ---------- Outputs (copy into .env as VITE_*) ----------
@@ -512,6 +579,8 @@ function acceptNagFindings(
     uploadUrlFn: lambda.IFunction;
     updateStatusFn: lambda.IFunction;
     pipelineFn: lambda.IFunction;
+    rejectWishFn: lambda.IFunction;
+    getNgoWishFn: lambda.IFunction;
   },
 ) {
   const ack = (scope: Construct, id: string, reason: string) =>
@@ -586,6 +655,21 @@ function acceptNagFindings(
     'Keys hold a random upload id, so the role needs the letters/ prefix. The handler adds the caller NGO id to the key.',
   );
   ack(
+    c.uploadUrlFn,
+    'AwsSolutions-IAM5[Resource::<LettersBucket5C5556DC.Arn>/thank-you/*]',
+    'Thank-you note originals: random upload id under thank-you/{ngoId}/{wishId}/. The handler checks the caller owns the wish.',
+  );
+  ack(
+    c.rejectWishFn,
+    'AwsSolutions-IAM5[Resource::<LettersBucket5C5556DC.Arn>/letters/*]',
+    'Deletes the original photo of a rejected letter; the key is read from the wish the caller owns.',
+  );
+  ack(
+    c.getNgoWishFn,
+    'AwsSolutions-IAM5[Resource::<LettersBucket5C5556DC.Arn>/letters/*]',
+    'Signs a 5-minute GET URL of the original letter for its owning NGO; the key is read from the wish.',
+  );
+  ack(
     c.updateStatusFn,
     'AwsSolutions-IAM5[Resource::<RedactedBucket083B01E6.Arn>/thank-you/*]',
     'Checks that a thank-you note exists; keys are per wish under thank-you/.',
@@ -594,6 +678,11 @@ function acceptNagFindings(
     c.pipelineFn,
     'AwsSolutions-IAM5[Resource::<LettersBucket5C5556DC.Arn>/letters/*]',
     'Reads any uploaded letter under letters/; keys are not known in advance.',
+  );
+  ack(
+    c.pipelineFn,
+    'AwsSolutions-IAM5[Resource::<LettersBucket5C5556DC.Arn>/thank-you/*]',
+    'Reads uploaded thank-you notes to redact them; keys are not known in advance.',
   );
   ack(
     c.pipelineFn,

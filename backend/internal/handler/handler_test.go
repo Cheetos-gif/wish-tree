@@ -44,6 +44,7 @@ type env struct {
 	ses       *fakeSES
 	s3        *fakeS3
 	presigner *fakePresigner
+	letters   *fakeLetters
 	api       *handler.API
 }
 
@@ -54,6 +55,7 @@ func newEnv(t *testing.T) *env {
 		ses:       &fakeSES{},
 		s3:        &fakeS3{keys: map[string]bool{}},
 		presigner: &fakePresigner{},
+		letters:   &fakeLetters{},
 	}
 	svc := wish.NewService(
 		store.New(e.db, store.Tables{Wishes: "Wishes", NGOs: "NGOs", Donors: "Donors"}),
@@ -61,6 +63,7 @@ func newEnv(t *testing.T) *env {
 		store.NewObjects(e.s3, "redacted"),
 		cdn+"/",
 		wish.WithClock(func() time.Time { return fixedNow }),
+		wish.WithLetters(store.NewLetters(e.letters, e.letters, "letters-bucket")),
 	)
 	e.api = handler.New(handler.Deps{
 		Wishes:        svc,
@@ -333,6 +336,7 @@ func TestStatusTransitions(t *testing.T) {
 	}
 	approve := func(e *env) handlerFunc { return e.api.ApproveWish }
 	update := func(e *env) handlerFunc { return e.api.UpdateStatus }
+	reject := func(e *env) handlerFunc { return e.api.RejectWish }
 	tests := []step{
 		{"approve PendingReview -> Open", wish.PendingReview, approve, "", ngoA, http.StatusOK, wish.Open},
 		{"approve Open again", wish.Open, approve, "", ngoA, http.StatusConflict, wish.Open},
@@ -348,6 +352,14 @@ func TestStatusTransitions(t *testing.T) {
 		{"status Claimed via update", wish.Open, update, `{"status":"Claimed"}`, ngoA, http.StatusBadRequest, wish.Open},
 		{"unknown status", wish.Claimed, update, `{"status":"Lost"}`, ngoA, http.StatusBadRequest, wish.Claimed},
 		{"another NGO's wish", wish.Claimed, update, `{"status":"GiftReceived"}`, ngoB, http.StatusForbidden, wish.Claimed},
+		{"reject PendingReview", wish.PendingReview, reject, `{"reason":"unreadable"}`, ngoA, http.StatusOK, wish.Rejected},
+		{"reject Open", wish.Open, reject, `{"reason":"unreadable"}`, ngoA, http.StatusConflict, wish.Open},
+		{"reject Rejected again", wish.Rejected, reject, `{"reason":"other"}`, ngoA, http.StatusConflict, wish.Rejected},
+		{"reject another NGO's wish", wish.PendingReview, reject, `{"reason":"unsafe"}`, ngoB, http.StatusForbidden, wish.PendingReview},
+		{"reject unknown reason", wish.PendingReview, reject, `{"reason":"meh"}`, ngoA, http.StatusBadRequest, wish.PendingReview},
+		{"reject without reason", wish.PendingReview, reject, `{}`, ngoA, http.StatusBadRequest, wish.PendingReview},
+		{"approve Rejected", wish.Rejected, approve, "", ngoA, http.StatusConflict, wish.Rejected},
+		{"Rejected -> GiftReceived", wish.Rejected, update, `{"status":"GiftReceived"}`, ngoA, http.StatusConflict, wish.Rejected},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -376,7 +388,7 @@ func TestUpdateStatusDelivered(t *testing.T) {
 	}{
 		{"with thank-you note", `{"status":"Delivered","thankYouNotePath":"` + note + `"}`, true, http.StatusOK, cdn + "/" + note},
 		{"without note", `{"status":"Delivered"}`, false, http.StatusOK, "Thank you for making a child smile"},
-		{"note not uploaded", `{"status":"Delivered","thankYouNotePath":"` + note + `"}`, false, http.StatusBadRequest, ""},
+		{"note not ready yet", `{"status":"Delivered","thankYouNotePath":"` + note + `"}`, false, http.StatusConflict, ""},
 		{"note for another wish", `{"status":"Delivered","thankYouNotePath":"thank-you/w2/note-1.jpg"}`, true, http.StatusBadRequest, ""},
 		{"original letter as note", `{"status":"Delivered","thankYouNotePath":"` + secretKey + `"}`, true, http.StatusBadRequest, ""},
 		{"unknown field", `{"status":"Delivered","x":1}`, false, http.StatusBadRequest, ""},
@@ -397,6 +409,12 @@ func TestUpdateStatusDelivered(t *testing.T) {
 			if tt.wantEmail == "" {
 				if e.ses.count() != 0 {
 					t.Error("unexpected email")
+				}
+				if got := e.wishStatus(t, "w1"); got != wish.GiftReceived {
+					t.Errorf("status changed to %s on a failed update", got)
+				}
+				if tt.wantCode == http.StatusConflict && errorCode(t, res) != "note_not_ready" {
+					t.Errorf("error code = %s", errorCode(t, res))
 				}
 				return
 			}
@@ -632,50 +650,85 @@ func TestListWishesCursorRoundTrip(t *testing.T) {
 
 func TestUploadURL(t *testing.T) {
 	tests := []struct {
-		name     string
-		body     string
-		wantCode int
-		wantExt  string
+		name      string
+		body      string
+		wantCode  int
+		wantKey   string // key prefix
+		wantExt   string
+		wantNote  bool
+		seedState wish.Status
 	}{
-		{"jpeg", `{"contentType":"image/jpeg"}`, http.StatusOK, ".jpg"},
-		{"png", `{"contentType":"image/png"}`, http.StatusOK, ".png"},
-		{"pdf rejected", `{"contentType":"application/pdf"}`, http.StatusBadRequest, ""},
-		{"webp rejected", `{"contentType":"image/webp"}`, http.StatusBadRequest, ""},
-		{"heic rejected", `{"contentType":"image/heic"}`, http.StatusBadRequest, ""},
-		{"missing body", ``, http.StatusBadRequest, ""},
-		{"extra field", `{"contentType":"image/png","key":"letters/x"}`, http.StatusBadRequest, ""},
+		{"jpeg letter", `{"contentType":"image/jpeg"}`, http.StatusOK, "letters/" + ngoA + "/", ".jpg", false, ""},
+		{"png letter, explicit purpose", `{"contentType":"image/png","purpose":"letter"}`, http.StatusOK, "letters/" + ngoA + "/", ".png", false, ""},
+		{"letter with wishId", `{"contentType":"image/png","wishId":"w1"}`, http.StatusBadRequest, "", "", false, ""},
+		{"pdf rejected", `{"contentType":"application/pdf"}`, http.StatusBadRequest, "", "", false, ""},
+		{"webp rejected", `{"contentType":"image/webp"}`, http.StatusBadRequest, "", "", false, ""},
+		{"heic rejected", `{"contentType":"image/heic"}`, http.StatusBadRequest, "", "", false, ""},
+		{"missing body", ``, http.StatusBadRequest, "", "", false, ""},
+		{"extra field", `{"contentType":"image/png","key":"letters/x"}`, http.StatusBadRequest, "", "", false, ""},
+		{"unknown purpose", `{"contentType":"image/png","purpose":"selfie"}`, http.StatusBadRequest, "", "", false, ""},
+		{"thank-you note, claimed", `{"contentType":"image/jpeg","purpose":"thankYou","wishId":"w1"}`, http.StatusOK, "thank-you/" + ngoA + "/w1/", ".jpg", true, wish.Claimed},
+		{"thank-you note, gift received", `{"contentType":"image/png","purpose":"thankYou","wishId":"w1"}`, http.StatusOK, "thank-you/" + ngoA + "/w1/", ".png", true, wish.GiftReceived},
+		{"thank-you note without wishId", `{"contentType":"image/png","purpose":"thankYou"}`, http.StatusBadRequest, "", "", false, ""},
+		{"thank-you note, bad wishId", `{"contentType":"image/png","purpose":"thankYou","wishId":"../x"}`, http.StatusBadRequest, "", "", false, ""},
+		{"thank-you note, open wish", `{"contentType":"image/png","purpose":"thankYou","wishId":"w1"}`, http.StatusConflict, "", "", false, wish.Open},
+		{"thank-you note, delivered", `{"contentType":"image/png","purpose":"thankYou","wishId":"w1"}`, http.StatusConflict, "", "", false, wish.Delivered},
+		{"thank-you note, missing wish", `{"contentType":"image/png","purpose":"thankYou","wishId":"nope"}`, http.StatusNotFound, "", "", false, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newEnv(t)
+			if tt.seedState != "" {
+				e.seedWish("w1", tt.seedState, withDonor)
+			}
 			res := call(t, e.api.UploadURL, with(ngoReq(ngoA), "", tt.body))
 			if res.StatusCode != tt.wantCode {
 				t.Fatalf("status = %d, want %d (body %s)", res.StatusCode, tt.wantCode, res.Body)
 			}
 			if tt.wantCode != http.StatusOK {
+				if len(e.presigner.keys) != 0 {
+					t.Errorf("presigned a form on a failed request")
+				}
 				return
 			}
 			if len(e.presigner.keys) != 1 {
 				t.Fatalf("presigned %d keys", len(e.presigner.keys))
 			}
 			key := e.presigner.keys[0]
-			if !strings.HasPrefix(key, "letters/"+ngoA+"/") || !strings.HasSuffix(key, tt.wantExt) {
+			if !strings.HasPrefix(key, tt.wantKey) || !strings.HasSuffix(key, tt.wantExt) {
 				t.Errorf("key = %s", key)
 			}
-			// The signature covers Content-Type, so the upload must send the same type.
 			var body struct {
 				Data struct {
-					Headers map[string]string `json:"headers"`
+					Method           string            `json:"method"`
+					Fields           map[string]string `json:"fields"`
+					MaxBytes         int               `json:"maxBytes"`
+					ThankYouNotePath *string           `json:"thankYouNotePath"`
 				} `json:"data"`
 			}
 			if err := json.Unmarshal([]byte(res.Body), &body); err != nil {
 				t.Fatal(err)
 			}
-			if got := e.presigner.contentTypes[0]; got == "" || got != body.Data.Headers["Content-Type"] {
-				t.Errorf("signed content type %q, returned header %q", got, body.Data.Headers["Content-Type"])
+			d := body.Data
+			if d.Method != "POST" || d.MaxBytes != handler.MaxUploadBytes {
+				t.Errorf("method %s, maxBytes %d", d.Method, d.MaxBytes)
 			}
-			if strings.Contains(res.Body, `"key"`) {
-				t.Errorf("response exposes the storage key: %s", res.Body)
+			// The policy pins the size and the content type, and the form sends that type.
+			conds := fmt.Sprint(e.presigner.conditions[0])
+			if !strings.Contains(conds, fmt.Sprintf("content-length-range 1 %d", handler.MaxUploadBytes)) {
+				t.Errorf("no size condition: %s", conds)
+			}
+			ct := d.Fields["Content-Type"]
+			if ct == "" || !strings.Contains(conds, "Content-Type:"+ct) {
+				t.Errorf("content type field %q not pinned by %s", ct, conds)
+			}
+			if tt.wantNote {
+				if d.ThankYouNotePath == nil || !strings.HasPrefix(*d.ThankYouNotePath, "thank-you/w1/") ||
+					strings.Contains(*d.ThankYouNotePath, ngoA) {
+					t.Errorf("thankYouNotePath = %v", d.ThankYouNotePath)
+				}
+			} else if d.ThankYouNotePath != nil {
+				t.Errorf("unexpected thankYouNotePath %s", *d.ThankYouNotePath)
 			}
 			if res.Headers["Access-Control-Allow-Origin"] != "http://localhost:5173" {
 				t.Errorf("missing CORS header: %v", res.Headers)

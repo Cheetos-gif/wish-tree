@@ -26,4 +26,6 @@ export interface Wish {
   claimedAt?: string;
   giftReceivedAt?: string;
   deliveredAt?: string;
+  /** Why the NGO turned the letter down (status Rejected). */
+  rejectReason?: string;
 }

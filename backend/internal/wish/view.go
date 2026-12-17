@@ -61,6 +61,7 @@ func (w *Wish) ForNGO() api.NgoWish {
 		ClaimedAt:        parseTimePtr(w.ClaimedAt),
 		GiftReceivedAt:   parseTimePtr(w.GiftReceivedAt),
 		DeliveredAt:      parseTimePtr(w.DeliveredAt),
+		RejectReason:     (*api.RejectReason)(w.RejectReason),
 	}
 }
 
@@ -72,4 +73,31 @@ func (n *NGO) Profile() api.NgoProfile {
 		p.UpdatedAt = &t
 	}
 	return p
+}
+
+// ForDonor is the claiming donor's view: public fields, progress and the thank-you note.
+// ngo adds the drop-off address when it is known.
+func (w *Wish) ForDonor(ngo *NGO) api.DonorWish {
+	d := api.DonorWish{
+		WishId:           w.WishID,
+		Status:           w.Status,
+		City:             w.City,
+		WishText:         w.WishText,
+		ChildAge:         w.ChildAge,
+		GiftIdea:         w.GiftIdea,
+		GiftPrice:        w.GiftPrice,
+		RedactedImageUrl: w.RedactedImageURL,
+		ThankYouNoteUrl:  w.ThankYouNoteURL,
+		CreatedAt:        parseTime(w.CreatedAt),
+		UpdatedAt:        parseTime(w.UpdatedAt),
+		GiftReceivedAt:   parseTimePtr(w.GiftReceivedAt),
+		DeliveredAt:      parseTimePtr(w.DeliveredAt),
+	}
+	if w.ClaimedAt != nil {
+		d.ClaimedAt = parseTime(*w.ClaimedAt)
+	}
+	if ngo != nil {
+		d.DropOff = &api.DropOff{NgoName: ngo.Name, City: ngo.City, Address: ngo.Address}
+	}
+	return d
 }

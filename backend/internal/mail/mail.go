@@ -110,3 +110,28 @@ func ThankYou(d ThankYouDetails) Message {
 	}, "\n")
 	return Message{To: d.To, Subject: "Your gift reached the child. Thank you!", Text: text}
 }
+
+// DropOffDetails fills the drop-off update sent when an NGO adds or changes its address
+// after a donor claimed one of its wishes.
+type DropOffDetails struct {
+	To, DonorName, WishID, WishText, NGOName, NGOAddress string
+}
+
+// DropOffUpdate tells a donor where to send a gift they already claimed.
+func DropOffUpdate(d DropOffDetails) Message {
+	text := strings.Join([]string{
+		"Hi " + d.DonorName + ",",
+		"",
+		"The NGO has shared where to send the gift for the wish you claimed:",
+		`"` + d.WishText + `"`,
+		"",
+		"Please send or drop off the gift at the NGO, not to the child:",
+		d.NGOName,
+		d.NGOAddress,
+		"",
+		"Write this reference on the package: " + d.WishID,
+		"",
+		"Wish Tree",
+	}, "\n")
+	return Message{To: d.To, Subject: "Where to send your Wish Tree gift", Text: text}
+}

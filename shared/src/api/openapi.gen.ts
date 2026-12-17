@@ -31,10 +31,18 @@ export interface paths {
     get?: never;
     put?: never;
     /**
-     * Get a presigned PUT URL for one letter photo (ngo)
-     * @description Returns a short-lived URL for uploading one letter photo to the private letters bucket.
-     *     Upload with `PUT` and the returned headers. The AI pipeline picks the file up and creates
-     *     a wish in `PendingReview`. The storage key is never returned.
+     * Get a presigned POST form for one photo (ngo)
+     * @description Returns a short-lived presigned POST form for one photo in the private bucket. Send a
+     *     `multipart/form-data` POST to `uploadUrl` with every entry of `fields`, then the file as
+     *     the last field, named `file`. S3 rejects files over `maxBytes` and any other content type.
+     *
+     *     - `purpose: letter` (default): a child's letter. The AI pipeline picks it up and creates
+     *       a wish in `PendingReview`.
+     *     - `purpose: thankYou`: a thank-you note for `wishId` (owned by the caller, `Claimed` or
+     *       `GiftReceived`). The pipeline writes the redacted copy to the public bucket at
+     *       `thankYouNotePath`; pass that path to `PATCH /wishes/{wishId}/status` with `Delivered`.
+     *
+     *     Storage keys of originals are never returned.
      */
     post: operations['uploadUrl'];
     delete?: never;
@@ -77,7 +85,7 @@ export interface paths {
     };
     /**
      * One public wish
-     * @description Wishes still in `PendingReview` return 404.
+     * @description Wishes in `PendingReview` or `Rejected` return 404.
      */
     get: operations['getWish'];
     put?: never;
@@ -158,6 +166,30 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/wishes/{wishId}/reject': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        wishId: components['parameters']['WishId'];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Turn down a letter in review (ngo, owner only)
+     * @description Moves the wish from `PendingReview` to `Rejected` (for example an unreadable photo or
+     *     not a wish). A rejected wish is never public. The original letter photo is deleted
+     *     from the private bucket.
+     */
+    post: operations['rejectWish'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/wishes/{wishId}/status': {
     parameters: {
       query?: never;
@@ -176,8 +208,10 @@ export interface paths {
     /**
      * Record gift progress (ngo, owner only)
      * @description `Claimed` -> `GiftReceived` -> `Delivered`. On `Delivered` the donor gets a thank-you
-     *     email. `thankYouNotePath` (only with `Delivered`) names a redacted image already in the
-     *     redacted bucket under `thank-you/{wishId}/`; the email links it through CloudFront.
+     *     email. `thankYouNotePath` (only with `Delivered`) is the path returned by
+     *     `POST /upload-url` with `purpose: thankYou`; the email links the redacted copy through
+     *     CloudFront. If the redacted copy isn't ready yet, the call fails with 409 and error code
+     *     `note_not_ready` and nothing changes: retry later, or send `Delivered` without the note.
      */
     patch: operations['updateStatus'];
     trace?: never;
@@ -197,7 +231,9 @@ export interface paths {
     get: operations['getNgoProfile'];
     /**
      * Create or update the caller's NGO profile (ngo)
-     * @description Sets the name, city and drop-off address that donors are sent after a claim.
+     * @description Sets the name, city and drop-off address that donors are sent after a claim. When the
+     *     address is new or changed, donors of `Claimed` wishes are emailed the new drop-off
+     *     address (up to 50 per save); `notifiedDonors` counts the emails sent.
      */
     put: operations['putNgoProfile'];
     post?: never;
@@ -229,6 +265,69 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/ngo/wishes/{wishId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        wishId: components['parameters']['WishId'];
+      };
+      cookie?: never;
+    };
+    /**
+     * One of the caller's NGO wishes, any status (ngo, owner only)
+     * @description For the review screen. Adds `originalLetterUrl`, a presigned GET URL of the original
+     *     letter photo that expires after 5 minutes, so staff can check the redacted card against
+     *     the letter. Absent once the original is deleted (rejected wishes).
+     */
+    get: operations['getNgoWish'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/me/wishes': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Wishes the caller claimed, newest first (donor) */
+    get: operations['listMyWishes'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/me/wishes/{wishId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        wishId: components['parameters']['WishId'];
+      };
+      cookie?: never;
+    };
+    /**
+     * One wish the caller claimed, with progress and drop-off (donor)
+     * @description Returns 404 unless the caller claimed this wish.
+     */
+    get: operations['getMyWish'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -237,7 +336,7 @@ export interface components {
      * @description Must stay identical to `WishStatus` in shared/src/status.ts.
      * @enum {string}
      */
-    WishStatus: 'PendingReview' | 'Open' | 'Claimed' | 'GiftReceived' | 'Delivered';
+    WishStatus: 'PendingReview' | 'Open' | 'Claimed' | 'GiftReceived' | 'Delivered' | 'Rejected';
     /**
      * @description Statuses visible on the public board.
      * @enum {string}
@@ -294,6 +393,13 @@ export interface components {
       redactedImageUrl?: string;
       /** Format: uri */
       thankYouNoteUrl?: string;
+      /**
+       * Format: uri
+       * @description Only from `GET /ngo/wishes/{wishId}`. Presigned URL of the original letter photo,
+       *     valid for 5 minutes. Never cache or share it.
+       */
+      originalLetterUrl?: string;
+      rejectReason?: components['schemas']['RejectReason'];
       /** @description True once a donor has claimed the wish. The donor's identity is not shared. */
       claimed?: boolean;
       /** Format: date-time */
@@ -324,24 +430,39 @@ export interface components {
     };
     UploadUrlRequest: {
       /**
-       * @description Textract and Rekognition read only JPEG and PNG.
+       * @description The AI services read only JPEG and PNG.
        * @enum {string}
        */
       contentType: 'image/jpeg' | 'image/png';
+      purpose?: components['schemas']['UploadPurpose'];
+      /** @description Required with `purpose: thankYou`, not allowed otherwise. */
+      wishId?: string;
     };
+    /**
+     * @description What the photo is. Defaults to `letter`.
+     * @enum {string}
+     */
+    UploadPurpose: 'letter' | 'thankYou';
     UploadUrl: {
       /** @description Random id of this upload (not the storage key). */
       uploadId: string;
       /** Format: uri */
       uploadUrl: string;
       /** @enum {string} */
-      method: 'PUT';
-      /** @description Headers the upload request must send. */
-      headers: {
+      method: 'POST';
+      /** @description Form fields to send before the file, in any order. */
+      fields: {
         [key: string]: string;
       };
-      /** @description Seconds until the URL expires. */
+      /** @description Largest file S3 accepts. */
+      maxBytes: number;
+      /** @description Seconds until the form expires. */
       expiresIn: number;
+      /**
+       * @description Only with `purpose: thankYou`. Where the redacted note will appear; pass it to
+       *     `PATCH /wishes/{wishId}/status`.
+       */
+      thankYouNotePath?: string;
     };
     UploadUrlResponse: {
       data: components['schemas']['UploadUrl'];
@@ -385,6 +506,52 @@ export interface components {
     NgoProfileResponse: {
       data: components['schemas']['NgoProfile'];
     };
+    NgoProfileSaveResponse: {
+      data: components['schemas']['NgoProfile'];
+      /** @description Donors emailed the new drop-off address by this save. */
+      notifiedDonors: number;
+    };
+    /** @description A wish the caller claimed. Public fields plus progress; never the child's details. */
+    DonorWish: {
+      wishId: string;
+      status: components['schemas']['WishStatus'];
+      city: string;
+      wishText: string;
+      childAge?: number;
+      giftIdea?: string;
+      /** Format: double */
+      giftPrice?: number;
+      /** Format: uri */
+      redactedImageUrl?: string;
+      /** Format: uri */
+      thankYouNoteUrl?: string;
+      /** Format: date-time */
+      createdAt: string;
+      /** Format: date-time */
+      updatedAt: string;
+      /** Format: date-time */
+      claimedAt: string;
+      /** Format: date-time */
+      giftReceivedAt?: string;
+      /** Format: date-time */
+      deliveredAt?: string;
+      dropOff?: components['schemas']['DropOff'];
+    };
+    DonorWishPage: {
+      data: components['schemas']['DonorWish'][];
+      meta: components['schemas']['PageMeta'];
+    };
+    DonorWishResponse: {
+      data: components['schemas']['DonorWish'];
+    };
+    /**
+     * @description Why the NGO turned the letter down.
+     * @enum {string}
+     */
+    RejectReason: 'unreadable' | 'notAWish' | 'unsafe' | 'duplicate' | 'other';
+    RejectWishRequest: {
+      reason: components['schemas']['RejectReason'];
+    };
     NgoWishPage: {
       data: components['schemas']['NgoWish'][];
       meta: components['schemas']['PageMeta'];
@@ -400,7 +567,7 @@ export interface components {
     };
     UpdateStatusRequest: {
       status: components['schemas']['NgoStatusUpdate'];
-      /** @description Key of the redacted thank-you image in the redacted bucket. Only with Delivered. */
+      /** @description `thankYouNotePath` from `POST /upload-url`. Only with Delivered. */
       thankYouNotePath?: string;
     };
     StatusResult: {
@@ -418,6 +585,7 @@ export interface components {
       | 'forbidden'
       | 'not_found'
       | 'conflict'
+      | 'note_not_ready'
       | 'too_many_requests'
       | 'internal_error';
     FieldError: {
@@ -550,7 +718,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description Presigned upload URL */
+      /** @description Presigned upload form */
       200: {
         headers: {
           [name: string]: unknown;
@@ -562,6 +730,9 @@ export interface operations {
       400: components['responses']['BadRequest'];
       401: components['responses']['Unauthorized'];
       403: components['responses']['Forbidden'];
+      404: components['responses']['NotFound'];
+      409: components['responses']['Conflict'];
+      429: components['responses']['TooManyRequests'];
       500: components['responses']['InternalError'];
     };
   };
@@ -710,6 +881,38 @@ export interface operations {
       500: components['responses']['InternalError'];
     };
   };
+  rejectWish: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        wishId: components['parameters']['WishId'];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['RejectWishRequest'];
+      };
+    };
+    responses: {
+      /** @description Rejected wish */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['NgoWishResponse'];
+        };
+      };
+      400: components['responses']['BadRequest'];
+      401: components['responses']['Unauthorized'];
+      403: components['responses']['Forbidden'];
+      404: components['responses']['NotFound'];
+      409: components['responses']['Conflict'];
+      500: components['responses']['InternalError'];
+    };
+  };
   updateStatus: {
     parameters: {
       query?: never;
@@ -785,7 +988,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['NgoProfileResponse'];
+          'application/json': components['schemas']['NgoProfileSaveResponse'];
         };
       };
       400: components['responses']['BadRequest'];
@@ -821,6 +1024,88 @@ export interface operations {
       400: components['responses']['BadRequest'];
       401: components['responses']['Unauthorized'];
       403: components['responses']['Forbidden'];
+      500: components['responses']['InternalError'];
+    };
+  };
+  getNgoWish: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        wishId: components['parameters']['WishId'];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The wish */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['NgoWishResponse'];
+        };
+      };
+      400: components['responses']['BadRequest'];
+      401: components['responses']['Unauthorized'];
+      403: components['responses']['Forbidden'];
+      404: components['responses']['NotFound'];
+      500: components['responses']['InternalError'];
+    };
+  };
+  listMyWishes: {
+    parameters: {
+      query?: {
+        limit?: components['parameters']['LimitQuery'];
+        /** @description `meta.nextCursor` from the previous page. Opaque. */
+        cursor?: components['parameters']['CursorQuery'];
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page of the donor's wishes */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['DonorWishPage'];
+        };
+      };
+      400: components['responses']['BadRequest'];
+      401: components['responses']['Unauthorized'];
+      403: components['responses']['Forbidden'];
+      500: components['responses']['InternalError'];
+    };
+  };
+  getMyWish: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        wishId: components['parameters']['WishId'];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The wish */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['DonorWishResponse'];
+        };
+      };
+      400: components['responses']['BadRequest'];
+      401: components['responses']['Unauthorized'];
+      403: components['responses']['Forbidden'];
+      404: components['responses']['NotFound'];
       500: components['responses']['InternalError'];
     };
   };

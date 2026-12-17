@@ -4,17 +4,19 @@ export const WishStatus = {
   Claimed: 'Claimed',
   GiftReceived: 'GiftReceived',
   Delivered: 'Delivered',
+  Rejected: 'Rejected',
 } as const;
 
 export type WishStatus = (typeof WishStatus)[keyof typeof WishStatus];
 
 /** Allowed status moves. Anything else is rejected with 409. */
 export const WISH_STATUS_TRANSITIONS: Readonly<Record<WishStatus, readonly WishStatus[]>> = {
-  PendingReview: ['Open'],
+  PendingReview: ['Open', 'Rejected'],
   Open: ['Claimed'],
   Claimed: ['GiftReceived'],
   GiftReceived: ['Delivered'],
   Delivered: [],
+  Rejected: [],
 };
 
 export const isWishStatus = (value: unknown): value is WishStatus =>

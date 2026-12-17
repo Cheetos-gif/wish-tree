@@ -5,6 +5,7 @@ package wish
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/Cheetos-gif/wish-tree/backend/internal/api"
 )
@@ -18,20 +19,25 @@ const (
 	Claimed       = api.WishStatusClaimed
 	GiftReceived  = api.WishStatusGiftReceived
 	Delivered     = api.WishStatusDelivered
+	Rejected      = api.WishStatusRejected
 )
 
 // transitions lists the only allowed moves. Mirrors WISH_STATUS_TRANSITIONS in shared/.
-var transitions = map[Status]Status{
-	PendingReview: Open,
-	Open:          Claimed,
-	Claimed:       GiftReceived,
-	GiftReceived:  Delivered,
+var transitions = map[Status][]Status{
+	PendingReview: {Open, Rejected},
+	Open:          {Claimed},
+	Claimed:       {GiftReceived},
+	GiftReceived:  {Delivered},
 }
 
 // CanTransition reports whether a wish may move from one status to another.
 func CanTransition(from, to Status) bool {
-	next, ok := transitions[from]
-	return ok && next == to
+	return slices.Contains(transitions[from], to)
+}
+
+// IsPublic reports whether wishes in this status may be shown to anyone.
+func IsPublic(s Status) bool {
+	return s.Valid() && s != PendingReview && s != Rejected
 }
 
 // Wish is the DynamoDB item in the Wishes table. Attributes the pipeline may add later
@@ -54,6 +60,7 @@ type Wish struct {
 	ClaimedAt        *string  `dynamodbav:"claimedAt,omitempty"`
 	GiftReceivedAt   *string  `dynamodbav:"giftReceivedAt,omitempty"`
 	DeliveredAt      *string  `dynamodbav:"deliveredAt,omitempty"`
+	RejectReason     *string  `dynamodbav:"rejectReason,omitempty"`
 }
 
 // NGO is the DynamoDB item in the NGOs table.
@@ -81,6 +88,9 @@ var (
 	ErrForbidden = errors.New("forbidden")
 	// ErrConflict means the wish is not in the state the request needs, including a lost race.
 	ErrConflict = errors.New("conflict")
+	// ErrNoteNotReady means the redacted thank-you note is not in the public bucket yet.
+	// Nothing changed; the caller can retry later.
+	ErrNoteNotReady = errors.New("thank-you note not ready")
 )
 
 // ValidationError is bad input (HTTP 400).

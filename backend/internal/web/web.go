@@ -84,6 +84,9 @@ func (r Responder) Error(ctx context.Context, err error) Response {
 		return r.JSON(http.StatusNotFound, errorBody(api.ErrorCodeNotFound, nf.Msg))
 	case errors.Is(err, wish.ErrNotFound):
 		return r.JSON(http.StatusNotFound, errorBody(api.ErrorCodeNotFound, "Wish not found"))
+	case errors.Is(err, wish.ErrNoteNotReady):
+		return r.JSON(http.StatusConflict, errorBody(api.ErrorCodeNoteNotReady,
+			"The thank-you note is still being prepared. Try again in a minute, or mark the gift delivered without it."))
 	case errors.As(err, &se):
 		return r.JSON(http.StatusConflict, errorBody(api.ErrorCodeConflict, se.Msg))
 	case errors.Is(err, wish.ErrConflict):

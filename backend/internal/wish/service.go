@@ -20,6 +20,7 @@ const (
 	attrGiftReceivedAt = "giftReceivedAt"
 	attrDeliveredAt    = "deliveredAt"
 	attrThankYouNote   = "thankYouNoteUrl"
+	attrRejectReason   = "rejectReason"
 )
 
 // Update is one conditional write: it only applies while the wish is in From (and, when
@@ -57,6 +58,7 @@ type Store interface {
 	GetNGO(ctx context.Context, ngoID string) (*NGO, error)
 	SaveNGOProfile(ctx context.Context, n NGO) (*NGO, error)
 	ListNGOWishes(ctx context.Context, q NGOListQuery) (Page, error)
+	ListDonorWishes(ctx context.Context, q DonorListQuery) (Page, error)
 	GetDonor(ctx context.Context, donorID string) (*Donor, error)
 	// CreateDonor fails with ErrConflict if the donor already exists.
 	CreateDonor(ctx context.Context, d Donor) error
@@ -72,14 +74,23 @@ type Objects interface {
 	Exists(ctx context.Context, key string) (bool, error)
 }
 
+// Letters reaches the original letter photos in the private bucket.
+type Letters interface {
+	// URL returns a short-lived presigned GET URL for key.
+	URL(ctx context.Context, key string) (string, error)
+	// Delete removes key. Deleting a missing key is not an error.
+	Delete(ctx context.Context, key string) error
+}
+
 // Service implements the wish use cases.
 type Service struct {
-	store  Store
-	mailer Mailer
-	notes  Objects
-	cdnURL string
-	now    func() time.Time
-	log    *slog.Logger
+	store   Store
+	mailer  Mailer
+	notes   Objects
+	letters Letters
+	cdnURL  string
+	now     func() time.Time
+	log     *slog.Logger
 }
 
 // Option configures a Service.
@@ -90,6 +101,9 @@ func WithClock(now func() time.Time) Option { return func(s *Service) { s.now = 
 
 // WithLogger sets the logger.
 func WithLogger(l *slog.Logger) Option { return func(s *Service) { s.log = l } }
+
+// WithLetters gives access to the original letters (review screen, deleting rejected ones).
+func WithLetters(l Letters) Option { return func(s *Service) { s.letters = l } }
 
 // NewService wires a Service. cdnURL is the CloudFront base URL of the redacted bucket.
 func NewService(store Store, mailer Mailer, notes Objects, cdnURL string, opts ...Option) *Service {
@@ -120,7 +134,7 @@ func (s *Service) List(ctx context.Context, q ListQuery) (Page, error) {
 	if q.Status == "" {
 		q.Status = Open
 	}
-	if q.Status == PendingReview || !q.Status.Valid() {
+	if !IsPublic(q.Status) {
 		return Page{}, Invalid("status", "must be Open, Claimed, GiftReceived or Delivered")
 	}
 	switch {
@@ -139,13 +153,13 @@ func (s *Service) List(ctx context.Context, q ListQuery) (Page, error) {
 	return page, nil
 }
 
-// Get returns one public wish. Wishes still in review look like they don't exist.
+// Get returns one public wish. Wishes in review or rejected look like they don't exist.
 func (s *Service) Get(ctx context.Context, wishID string) (*Wish, error) {
 	w, err := s.store.GetWish(ctx, wishID)
 	if err != nil {
 		return nil, fmt.Errorf("get wish %s: %w", wishID, err)
 	}
-	if w.Status == PendingReview {
+	if !IsPublic(w.Status) {
 		return nil, fmt.Errorf("get wish %s: %w", wishID, ErrNotFound)
 	}
 	return w, nil
@@ -184,7 +198,7 @@ func (s *Service) Claim(ctx context.Context, wishID string, donor DonorIdentity)
 	})
 	if errors.Is(err, ErrConflict) {
 		current, getErr := s.store.GetWish(ctx, wishID)
-		if errors.Is(getErr, ErrNotFound) || (getErr == nil && current.Status == PendingReview) {
+		if errors.Is(getErr, ErrNotFound) || (getErr == nil && !IsPublic(current.Status)) {
 			return ClaimResult{}, fmt.Errorf("claim wish %s: %w", wishID, ErrNotFound)
 		}
 		if getErr != nil {
@@ -345,6 +359,65 @@ func (s *Service) Approve(ctx context.Context, wishID, ngoID string) (*Wish, err
 	return updated, nil
 }
 
+// Reject turns down a letter in review: PendingReview -> Rejected. The original photo is
+// then deleted; a failed delete is logged and does not undo the rejection.
+func (s *Service) Reject(ctx context.Context, wishID, ngoID string, reason api.RejectReason) (*Wish, error) {
+	if !reason.Valid() {
+		return nil, Invalid("reason", "must be unreadable, notAWish, unsafe, duplicate or other")
+	}
+	w, err := s.loadOwned(ctx, wishID, ngoID)
+	if err != nil {
+		return nil, fmt.Errorf("reject wish: %w", err)
+	}
+	if !CanTransition(w.Status, Rejected) {
+		return nil, fmt.Errorf("reject wish %s: %w", wishID, Conflictf("only wishes in PendingReview can be rejected; this one is %s", w.Status))
+	}
+	updated, err := s.store.UpdateWish(ctx, Update{
+		WishID: wishID, From: PendingReview, To: Rejected, OwnerNGOID: ngoID, UpdatedAt: s.timestamp(),
+		Set: map[string]any{attrRejectReason: string(reason)},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("reject wish %s: %w", wishID, err)
+	}
+	if s.letters != nil && w.OriginalImageKey != "" {
+		if err := s.letters.Delete(ctx, w.OriginalImageKey); err != nil {
+			s.log.ErrorContext(ctx, "delete rejected letter", "wishId", wishID, "err", err)
+		}
+	}
+	return updated, nil
+}
+
+// NGOWish returns one wish the NGO owns, in any status, with a short-lived URL of the
+// original letter for the review screen (empty once the letter is gone or unavailable).
+func (s *Service) NGOWish(ctx context.Context, wishID, ngoID string) (*Wish, string, error) {
+	w, err := s.loadOwned(ctx, wishID, ngoID)
+	if err != nil {
+		return nil, "", fmt.Errorf("get NGO wish: %w", err)
+	}
+	if s.letters == nil || w.Status == Rejected || w.OriginalImageKey == "" {
+		return w, "", nil
+	}
+	url, err := s.letters.URL(ctx, w.OriginalImageKey)
+	if err != nil {
+		s.log.ErrorContext(ctx, "presign original letter", "wishId", wishID, "err", err)
+		return w, "", nil
+	}
+	return w, url, nil
+}
+
+// CheckThankYouUpload checks the NGO may upload a thank-you note for the wish: it owns it
+// and the gift is on its way (Claimed or GiftReceived).
+func (s *Service) CheckThankYouUpload(ctx context.Context, wishID, ngoID string) error {
+	w, err := s.loadOwned(ctx, wishID, ngoID)
+	if err != nil {
+		return fmt.Errorf("thank-you upload: %w", err)
+	}
+	if w.Status != Claimed && w.Status != GiftReceived {
+		return Conflictf("thank-you notes can be added only to claimed wishes; this one is %s", w.Status)
+	}
+	return nil
+}
+
 // StatusResult is the outcome of an NGO status update. EmailSent is set only on Delivered.
 type StatusResult struct {
 	Wish      *Wish
@@ -409,7 +482,7 @@ func (s *Service) thankYouNoteURL(ctx context.Context, wishID, path string) (str
 		return "", fmt.Errorf("check thank-you note: %w", err)
 	}
 	if !ok {
-		return "", Invalid("thankYouNotePath", "no such image in the redacted bucket")
+		return "", ErrNoteNotReady
 	}
 	return s.cdnURL + "/" + path, nil
 }

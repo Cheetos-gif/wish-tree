@@ -206,15 +206,46 @@ func (f *fakeS3) HeadObject(_ context.Context, in *s3.HeadObjectInput, _ ...func
 	return nil, &s3types.NotFound{}
 }
 
-// fakePresigner signs nothing; it returns a URL that shows the key it was given.
-type fakePresigner struct{ keys, contentTypes []string }
+// fakePresigner signs nothing; it records each form's key and conditions.
+type fakePresigner struct {
+	keys       []string
+	conditions [][]any
+}
 
-func (f *fakePresigner) PresignPutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*s3.PresignOptions)) (*v4.PresignedHTTPRequest, error) {
+func (f *fakePresigner) PresignPostObject(_ context.Context, in *s3.PutObjectInput, optFns ...func(*s3.PresignPostOptions)) (*s3.PresignedPostRequest, error) {
+	var o s3.PresignPostOptions
+	for _, fn := range optFns {
+		fn(&o)
+	}
 	f.keys = append(f.keys, *in.Key)
-	f.contentTypes = append(f.contentTypes, *in.ContentType)
+	f.conditions = append(f.conditions, o.Conditions)
+	return &s3.PresignedPostRequest{
+		URL:    fmt.Sprintf("https://%s.s3.example.com", *in.Bucket),
+		Values: map[string]string{"key": *in.Key, "policy": "p", "X-Amz-Signature": "sig"},
+	}, nil
+}
+
+// fakeLetters is the private bucket: presigned GETs and deletes.
+type fakeLetters struct {
+	mu        sync.Mutex
+	deleted   []string
+	deleteErr error
+}
+
+func (f *fakeLetters) DeleteObject(_ context.Context, in *s3.DeleteObjectInput, _ ...func(*s3.Options)) (*s3.DeleteObjectOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.deleteErr != nil {
+		return nil, f.deleteErr
+	}
+	f.deleted = append(f.deleted, *in.Key)
+	return &s3.DeleteObjectOutput{}, nil
+}
+
+func (f *fakeLetters) PresignGetObject(_ context.Context, in *s3.GetObjectInput, _ ...func(*s3.PresignOptions)) (*v4.PresignedHTTPRequest, error) {
 	return &v4.PresignedHTTPRequest{
 		URL:    fmt.Sprintf("https://%s.s3.example.com/%s?X-Amz-Signature=sig", *in.Bucket, url.PathEscape(*in.Key)),
-		Method: "PUT",
+		Method: "GET",
 	}, nil
 }
 

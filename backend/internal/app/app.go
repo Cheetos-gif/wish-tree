@@ -41,6 +41,7 @@ func New(ctx context.Context, log *slog.Logger) (*handler.API, error) {
 		return nil, fmt.Errorf("load aws config: %w", err)
 	}
 	s3Client := s3.NewFromConfig(awsCfg)
+	presign := s3.NewPresignClient(s3Client)
 	st := store.New(dynamodb.NewFromConfig(awsCfg), store.Tables{
 		Wishes: cfg.WishesTable, NGOs: cfg.NGOsTable, Donors: cfg.DonorsTable,
 	})
@@ -50,10 +51,11 @@ func New(ctx context.Context, log *slog.Logger) (*handler.API, error) {
 		store.NewObjects(s3Client, cfg.RedactedBucket),
 		cfg.CDNURL,
 		wish.WithLogger(log),
+		wish.WithLetters(store.NewLetters(s3Client, presign, cfg.LettersBucket)),
 	)
 	return handler.New(handler.Deps{
 		Wishes:        svc,
-		Presigner:     s3.NewPresignClient(s3Client),
+		Presigner:     presign,
 		LettersBucket: cfg.LettersBucket,
 		Web:           web.Responder{AllowOrigin: cfg.FrontendOrigin, Log: log},
 	}), nil

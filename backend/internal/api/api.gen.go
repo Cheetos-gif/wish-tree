@@ -13,6 +13,7 @@ const (
 	ErrorCodeForbidden       ErrorCode = "forbidden"
 	ErrorCodeInternalError   ErrorCode = "internal_error"
 	ErrorCodeNotFound        ErrorCode = "not_found"
+	ErrorCodeNoteNotReady    ErrorCode = "note_not_ready"
 	ErrorCodeTooManyRequests ErrorCode = "too_many_requests"
 	ErrorCodeUnauthorized    ErrorCode = "unauthorized"
 	ErrorCodeValidationError ErrorCode = "validation_error"
@@ -28,6 +29,8 @@ func (e ErrorCode) Valid() bool {
 	case ErrorCodeInternalError:
 		return true
 	case ErrorCodeNotFound:
+		return true
+	case ErrorCodeNoteNotReady:
 		return true
 	case ErrorCodeTooManyRequests:
 		return true
@@ -97,15 +100,60 @@ func (e PublicWishStatus) Valid() bool {
 	}
 }
 
+// Defines values for RejectReason.
+const (
+	Duplicate  RejectReason = "duplicate"
+	NotAWish   RejectReason = "notAWish"
+	Other      RejectReason = "other"
+	Unreadable RejectReason = "unreadable"
+	Unsafe     RejectReason = "unsafe"
+)
+
+// Valid indicates whether the value is a known member of the RejectReason enum.
+func (e RejectReason) Valid() bool {
+	switch e {
+	case Duplicate:
+		return true
+	case NotAWish:
+		return true
+	case Other:
+		return true
+	case Unreadable:
+		return true
+	case Unsafe:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UploadPurpose.
+const (
+	Letter   UploadPurpose = "letter"
+	ThankYou UploadPurpose = "thankYou"
+)
+
+// Valid indicates whether the value is a known member of the UploadPurpose enum.
+func (e UploadPurpose) Valid() bool {
+	switch e {
+	case Letter:
+		return true
+	case ThankYou:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UploadUrlMethod.
 const (
-	PUT UploadUrlMethod = "PUT"
+	POST UploadUrlMethod = "POST"
 )
 
 // Valid indicates whether the value is a known member of the UploadUrlMethod enum.
 func (e UploadUrlMethod) Valid() bool {
 	switch e {
-	case PUT:
+	case POST:
 		return true
 	default:
 		return false
@@ -137,6 +185,7 @@ const (
 	WishStatusGiftReceived  WishStatus = "GiftReceived"
 	WishStatusOpen          WishStatus = "Open"
 	WishStatusPendingReview WishStatus = "PendingReview"
+	WishStatusRejected      WishStatus = "Rejected"
 )
 
 // Valid indicates whether the value is a known member of the WishStatus enum.
@@ -151,6 +200,8 @@ func (e WishStatus) Valid() bool {
 	case WishStatusOpen:
 		return true
 	case WishStatusPendingReview:
+		return true
+	case WishStatusRejected:
 		return true
 	default:
 		return false
@@ -179,6 +230,41 @@ type ClaimResult struct {
 // ClaimWishResponse defines model for ClaimWishResponse.
 type ClaimWishResponse struct {
 	Data ClaimResult `json:"data"`
+}
+
+// DonorWish A wish the caller claimed. Public fields plus progress; never the child's details.
+type DonorWish struct {
+	ChildAge    *int       `json:"childAge,omitempty"`
+	City        string     `json:"city"`
+	ClaimedAt   time.Time  `json:"claimedAt"`
+	CreatedAt   time.Time  `json:"createdAt"`
+	DeliveredAt *time.Time `json:"deliveredAt,omitempty"`
+
+	// DropOff Where the donor sends the gift. Always the NGO, never the child.
+	DropOff          *DropOff   `json:"dropOff,omitempty"`
+	GiftIdea         *string    `json:"giftIdea,omitempty"`
+	GiftPrice        *float64   `json:"giftPrice,omitempty"`
+	GiftReceivedAt   *time.Time `json:"giftReceivedAt,omitempty"`
+	RedactedImageUrl *string    `json:"redactedImageUrl,omitempty"`
+
+	// Status Must stay identical to `WishStatus` in shared/src/status.ts.
+	Status          WishStatus `json:"status"`
+	ThankYouNoteUrl *string    `json:"thankYouNoteUrl,omitempty"`
+	UpdatedAt       time.Time  `json:"updatedAt"`
+	WishId          string     `json:"wishId"`
+	WishText        string     `json:"wishText"`
+}
+
+// DonorWishPage defines model for DonorWishPage.
+type DonorWishPage struct {
+	Data []DonorWish `json:"data"`
+	Meta PageMeta    `json:"meta"`
+}
+
+// DonorWishResponse defines model for DonorWishResponse.
+type DonorWishResponse struct {
+	// Data A wish the caller claimed. Public fields plus progress; never the child's details.
+	Data DonorWish `json:"data"`
 }
 
 // DropOff Where the donor sends the gift. Always the NGO, never the child.
@@ -241,6 +327,14 @@ type NgoProfileResponse struct {
 	Data NgoProfile `json:"data"`
 }
 
+// NgoProfileSaveResponse defines model for NgoProfileSaveResponse.
+type NgoProfileSaveResponse struct {
+	Data NgoProfile `json:"data"`
+
+	// NotifiedDonors Donors emailed the new drop-off address by this save.
+	NotifiedDonors int `json:"notifiedDonors"`
+}
+
 // NgoStatusUpdate Statuses an NGO sets through `PATCH /wishes/{wishId}/status`.
 type NgoStatusUpdate string
 
@@ -250,15 +344,22 @@ type NgoWish struct {
 	City     string `json:"city"`
 
 	// Claimed True once a donor has claimed the wish. The donor's identity is not shared.
-	Claimed          *bool      `json:"claimed,omitempty"`
-	ClaimedAt        *time.Time `json:"claimedAt,omitempty"`
-	CreatedAt        time.Time  `json:"createdAt"`
-	DeliveredAt      *time.Time `json:"deliveredAt,omitempty"`
-	GiftIdea         *string    `json:"giftIdea,omitempty"`
-	GiftPrice        *float64   `json:"giftPrice,omitempty"`
-	GiftReceivedAt   *time.Time `json:"giftReceivedAt,omitempty"`
-	NgoId            string     `json:"ngoId"`
-	RedactedImageUrl *string    `json:"redactedImageUrl,omitempty"`
+	Claimed        *bool      `json:"claimed,omitempty"`
+	ClaimedAt      *time.Time `json:"claimedAt,omitempty"`
+	CreatedAt      time.Time  `json:"createdAt"`
+	DeliveredAt    *time.Time `json:"deliveredAt,omitempty"`
+	GiftIdea       *string    `json:"giftIdea,omitempty"`
+	GiftPrice      *float64   `json:"giftPrice,omitempty"`
+	GiftReceivedAt *time.Time `json:"giftReceivedAt,omitempty"`
+	NgoId          string     `json:"ngoId"`
+
+	// OriginalLetterUrl Only from `GET /ngo/wishes/{wishId}`. Presigned URL of the original letter photo,
+	// valid for 5 minutes. Never cache or share it.
+	OriginalLetterUrl *string `json:"originalLetterUrl,omitempty"`
+	RedactedImageUrl  *string `json:"redactedImageUrl,omitempty"`
+
+	// RejectReason Why the NGO turned the letter down.
+	RejectReason *RejectReason `json:"rejectReason,omitempty"`
 
 	// Status Must stay identical to `WishStatus` in shared/src/status.ts.
 	Status          WishStatus `json:"status"`
@@ -319,6 +420,15 @@ type PublicWishResponse struct {
 // PublicWishStatus Statuses visible on the public board.
 type PublicWishStatus string
 
+// RejectReason Why the NGO turned the letter down.
+type RejectReason string
+
+// RejectWishRequest defines model for RejectWishRequest.
+type RejectWishRequest struct {
+	// Reason Why the NGO turned the letter down.
+	Reason RejectReason `json:"reason"`
+}
+
 // ReviewWishRequest Fields to change. At least one is required.
 type ReviewWishRequest struct {
 	ChildAge  *int     `json:"childAge,omitempty"`
@@ -342,7 +452,7 @@ type UpdateStatusRequest struct {
 	// Status Statuses an NGO sets through `PATCH /wishes/{wishId}/status`.
 	Status NgoStatusUpdate `json:"status"`
 
-	// ThankYouNotePath Key of the redacted thank-you image in the redacted bucket. Only with Delivered.
+	// ThankYouNotePath `thankYouNotePath` from `POST /upload-url`. Only with Delivered.
 	ThankYouNotePath *string `json:"thankYouNotePath,omitempty"`
 }
 
@@ -351,14 +461,24 @@ type UpdateStatusResponse struct {
 	Data StatusResult `json:"data"`
 }
 
+// UploadPurpose What the photo is. Defaults to `letter`.
+type UploadPurpose string
+
 // UploadUrl defines model for UploadUrl.
 type UploadUrl struct {
-	// ExpiresIn Seconds until the URL expires.
+	// ExpiresIn Seconds until the form expires.
 	ExpiresIn int `json:"expiresIn"`
 
-	// Headers Headers the upload request must send.
-	Headers map[string]string `json:"headers"`
-	Method  UploadUrlMethod   `json:"method"`
+	// Fields Form fields to send before the file, in any order.
+	Fields map[string]string `json:"fields"`
+
+	// MaxBytes Largest file S3 accepts.
+	MaxBytes int             `json:"maxBytes"`
+	Method   UploadUrlMethod `json:"method"`
+
+	// ThankYouNotePath Only with `purpose: thankYou`. Where the redacted note will appear; pass it to
+	// `PATCH /wishes/{wishId}/status`.
+	ThankYouNotePath *string `json:"thankYouNotePath,omitempty"`
 
 	// UploadId Random id of this upload (not the storage key).
 	UploadId  string `json:"uploadId"`
@@ -370,11 +490,17 @@ type UploadUrlMethod string
 
 // UploadUrlRequest defines model for UploadUrlRequest.
 type UploadUrlRequest struct {
-	// ContentType Textract and Rekognition read only JPEG and PNG.
+	// ContentType The AI services read only JPEG and PNG.
 	ContentType UploadUrlRequestContentType `json:"contentType"`
+
+	// Purpose What the photo is. Defaults to `letter`.
+	Purpose *UploadPurpose `json:"purpose,omitempty"`
+
+	// WishId Required with `purpose: thankYou`, not allowed otherwise.
+	WishId *string `json:"wishId,omitempty"`
 }
 
-// UploadUrlRequestContentType Textract and Rekognition read only JPEG and PNG.
+// UploadUrlRequestContentType The AI services read only JPEG and PNG.
 type UploadUrlRequestContentType string
 
 // UploadUrlResponse defines model for UploadUrlResponse.
@@ -436,6 +562,14 @@ type TooManyRequests = Error
 // Unauthorized defines model for Unauthorized.
 type Unauthorized = Error
 
+// ListMyWishesParams defines parameters for ListMyWishes.
+type ListMyWishesParams struct {
+	Limit *LimitQuery `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor `meta.nextCursor` from the previous page. Opaque.
+	Cursor *CursorQuery `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
 // ListNgoWishesParams defines parameters for ListNgoWishes.
 type ListNgoWishesParams struct {
 	// Status Only wishes in this status. Omit for all.
@@ -464,6 +598,9 @@ type PutNgoProfileJSONRequestBody = NgoProfileInput
 
 // UploadUrlJSONRequestBody defines body for UploadUrl for application/json ContentType.
 type UploadUrlJSONRequestBody = UploadUrlRequest
+
+// RejectWishJSONRequestBody defines body for RejectWish for application/json ContentType.
+type RejectWishJSONRequestBody = RejectWishRequest
 
 // ReviewWishJSONRequestBody defines body for ReviewWish for application/json ContentType.
 type ReviewWishJSONRequestBody = ReviewWishRequest
