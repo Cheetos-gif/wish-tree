@@ -32,6 +32,13 @@ export type UpdateStatusResponse = Schemas['UpdateStatusResponse'];
 export type ErrorCode = Schemas['ErrorCode'];
 export type FieldError = Schemas['FieldError'];
 export type ApiError = Schemas['Error'];
+export type DonorWish = Schemas['DonorWish'];
+export type DonorWishPage = Schemas['DonorWishPage'];
+export type NgoWishPage = Schemas['NgoWishPage'];
+export type NgoProfile = Schemas['NgoProfile'];
+export type NgoProfileInput = Schemas['NgoProfileInput'];
+export type RejectReason = Schemas['RejectReason'];
+export type UploadPurpose = Schemas['UploadPurpose'];
 export type ListWishesQuery = NonNullable<operations['listWishes']['parameters']['query']>;
 
 // Compile-time guard: the shared WishStatus values must match the spec enum exactly.

@@ -3,12 +3,62 @@
 @tailwind utilities;
 
 @layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
   body {
-    @apply bg-paper font-body text-ink;
+    @apply bg-paper font-body text-ink antialiased;
   }
   h1,
   h2,
   h3 {
-    @apply font-heading;
+    @apply font-heading text-ink;
+  }
+  /* A visible focus ring everywhere, for keyboard users. */
+  :focus-visible {
+    @apply outline outline-[3px] outline-offset-2 outline-pine;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex min-h-tap items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-base font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60;
+  }
+  .btn-primary {
+    @apply btn bg-berry-700 text-white hover:bg-berry-800;
+  }
+  .btn-secondary {
+    @apply btn border-2 border-pine bg-card text-pine hover:bg-pine-50;
+  }
+  .btn-danger {
+    @apply btn border-2 border-berry-700 bg-card text-berry-700 hover:bg-berry-50;
+  }
+  .btn-quiet {
+    @apply btn px-3 text-pine underline underline-offset-4 hover:bg-pine-50;
+  }
+  .field-label {
+    @apply block font-semibold text-ink;
+  }
+  .field-hint {
+    @apply mt-1 block text-sm text-ink-soft;
+  }
+  .field-input {
+    @apply mt-2 block min-h-tap w-full rounded-xl border-2 border-ink/30 bg-card px-4 py-2 text-base text-ink placeholder:text-ink-soft focus:border-pine;
+  }
+  .field-error {
+    @apply mt-1 block text-sm font-semibold text-berry-700;
+  }
+  .card {
+    @apply rounded-2xl border border-ink/10 bg-card p-5 shadow-sm;
   }
 }
