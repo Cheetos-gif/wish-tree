@@ -16,6 +16,10 @@
     "dev": "npm run dev -w frontend",
     "build": "npm run build --workspaces --if-present",
     "lint": "eslint . && prettier --check .",
+    "gen:api": "./scripts/gen-api.sh",
+    "check:generated": "./scripts/check-generated.sh",
+    "test:go": "./scripts/check-go.sh",
+    "check": "npm run build && npm run lint && npm run test:go && npm run check:generated",
     "format": "prettier --write .",
     "deploy": "npm run deploy -w infra"
   },
@@ -26,6 +30,7 @@
     "eslint-config-prettier": "^9.1.0",
     "eslint-plugin-react-hooks": "^5.0.0",
     "globals": "^15.12.0",
+    "openapi-typescript": "^7.13.0",
     "prettier": "^3.3.3",
     "typescript": "^5.6.3",
     "typescript-eslint": "^8.15.0"
