@@ -20,12 +20,14 @@ import {
   aws_s3 as s3,
   aws_ses as ses,
 } from 'aws-cdk-lib';
+import { GoFunction } from '@aws-cdk/aws-lambda-go-alpha';
 import type { Construct } from 'constructs';
+import { buildApiDefinition } from './api-definition';
 
-const HANDLERS_DIR = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  '../../backend/src/handlers',
-);
+const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const BACKEND_DIR = path.join(ROOT_DIR, 'backend');
+const HANDLERS_DIR = path.join(BACKEND_DIR, 'src/handlers');
+const SPEC_PATH = path.join(ROOT_DIR, 'openapi/openapi.yaml');
 
 export interface WishTreeStackProps extends StackProps {
   sesSenderEmail: string;
@@ -128,26 +130,33 @@ export class WishTreeStack extends Stack {
       CDN_URL: `https://${distribution.distributionDomainName}`,
       SES_SENDER_EMAIL: props.sesSenderEmail,
     };
-    const fn = (name: string, file: string, extra: Partial<nodejs.NodejsFunctionProps> = {}) =>
-      new nodejs.NodejsFunction(this, name, {
-        entry: path.join(HANDLERS_DIR, `${file}.ts`),
-        handler: 'handler',
-        runtime: lambda.Runtime.NODEJS_22_X,
+    // API handlers: Go on provided.al2023 / arm64, one binary per backend/cmd/<operationId>.
+    const goFn = (name: string, operationId: string) =>
+      new GoFunction(this, name, {
+        entry: path.join(BACKEND_DIR, 'cmd', operationId),
+        moduleDir: BACKEND_DIR,
+        runtime: lambda.Runtime.PROVIDED_AL2023,
+        architecture: lambda.Architecture.ARM_64,
         timeout: Duration.seconds(15),
         memorySize: 256,
-        environment: commonEnv,
-        ...extra,
+        environment: { ...commonEnv, FRONTEND_ORIGIN: props.frontendOrigin },
+        bundling: { cgoEnabled: false, goBuildFlags: ['-trimpath', '-ldflags="-s -w"'] },
       });
 
-    const healthFn = fn('HealthFn', 'health');
-    const uploadUrlFn = fn('UploadUrlFn', 'uploadUrl');
-    const listWishesFn = fn('ListWishesFn', 'listWishes');
-    const getWishFn = fn('GetWishFn', 'getWish');
-    const claimWishFn = fn('ClaimWishFn', 'claimWish');
-    const reviewWishFn = fn('ReviewWishFn', 'reviewWish');
-    const approveWishFn = fn('ApproveWishFn', 'approveWish');
-    const updateStatusFn = fn('UpdateStatusFn', 'updateStatus');
-    const pipelineFn = fn('PipelineFn', 'pipeline', {
+    const healthFn = goFn('HealthFn', 'health');
+    const uploadUrlFn = goFn('UploadUrlFn', 'uploadUrl');
+    const listWishesFn = goFn('ListWishesFn', 'listWishes');
+    const getWishFn = goFn('GetWishFn', 'getWish');
+    const claimWishFn = goFn('ClaimWishFn', 'claimWish');
+    const reviewWishFn = goFn('ReviewWishFn', 'reviewWish');
+    const approveWishFn = goFn('ApproveWishFn', 'approveWish');
+    const updateStatusFn = goFn('UpdateStatusFn', 'updateStatus');
+
+    // AI pipeline stays on Node.js (separate scope).
+    const pipelineFn = new nodejs.NodejsFunction(this, 'PipelineFn', {
+      entry: path.join(HANDLERS_DIR, 'pipeline.ts'),
+      handler: 'handler',
+      runtime: lambda.Runtime.NODEJS_22_X,
       timeout: Duration.minutes(2),
       memorySize: 512,
       environment: {
@@ -157,21 +166,24 @@ export class WishTreeStack extends Stack {
       },
     });
 
-    // Permissions (broad-but-scoped; tighten per handler when implementing)
-    lettersBucket.grantPut(uploadUrlFn);
+    // Permissions: each handler gets only what it uses.
+    const sendEmail = new iam.PolicyStatement({
+      actions: ['ses:SendEmail', 'ses:SendRawEmail'],
+      resources: ['*'],
+    });
+    lettersBucket.grantPut(uploadUrlFn, 'letters/*');
     wishesTable.grantReadData(listWishesFn);
     wishesTable.grantReadData(getWishFn);
     wishesTable.grantReadWriteData(claimWishFn);
-    donorsTable.grantReadData(claimWishFn);
+    donorsTable.grantReadWriteData(claimWishFn); // donor profile is created on first claim
     ngosTable.grantReadData(claimWishFn);
+    claimWishFn.addToRolePolicy(sendEmail); // drop-off address email
     wishesTable.grantReadWriteData(reviewWishFn);
     wishesTable.grantReadWriteData(approveWishFn);
     wishesTable.grantReadWriteData(updateStatusFn);
     donorsTable.grantReadData(updateStatusFn);
-    lettersBucket.grantReadWrite(updateStatusFn); // thank-you note upload (TODO: decide bucket)
-    updateStatusFn.addToRolePolicy(
-      new iam.PolicyStatement({ actions: ['ses:SendEmail', 'ses:SendRawEmail'], resources: ['*'] }),
-    );
+    redactedBucket.grantRead(updateStatusFn, 'thank-you/*'); // checks the redacted note exists
+    updateStatusFn.addToRolePolicy(sendEmail); // thank-you email
     lettersBucket.grantRead(pipelineFn);
     redactedBucket.grantWrite(pipelineFn);
     wishesTable.grantWriteData(pipelineFn);
@@ -196,36 +208,36 @@ export class WishTreeStack extends Stack {
       }),
     );
 
-    // ---------- API Gateway (REST) ----------
-    const api = new apigw.RestApi(this, 'Api', {
+    // ---------- API Gateway (REST), defined by openapi/openapi.yaml ----------
+    const apiFunctions: Record<string, lambda.IFunction> = {
+      health: healthFn,
+      uploadUrl: uploadUrlFn,
+      listWishes: listWishesFn,
+      getWish: getWishFn,
+      claimWish: claimWishFn,
+      reviewWish: reviewWishFn,
+      approveWish: approveWishFn,
+      updateStatus: updateStatusFn,
+    };
+    const api = new apigw.SpecRestApi(this, 'Api', {
       restApiName: 'wish-tree-api',
       deployOptions: { stageName: 'prod' },
-      defaultCorsPreflightOptions: {
-        allowOrigins: [props.frontendOrigin],
-        allowMethods: apigw.Cors.ALL_METHODS,
-        allowHeaders: ['Content-Type', 'Authorization'],
-      },
+      apiDefinition: apigw.ApiDefinition.fromInline(
+        buildApiDefinition(this, {
+          specPath: SPEC_PATH,
+          functions: apiFunctions,
+          userPoolArn: userPool.userPoolArn,
+          allowOrigin: props.frontendOrigin,
+        }),
+      ),
     });
-    const authorizer = new apigw.CognitoUserPoolsAuthorizer(this, 'Authorizer', {
-      cognitoUserPools: [userPool],
-    });
-    // Group membership (ngo / donor) is checked inside handlers via the cognito:groups claim. TODO
-    const secured = {
-      authorizer,
-      authorizationType: apigw.AuthorizationType.COGNITO,
-    };
-    const int = (f: lambda.IFunction) => new apigw.LambdaIntegration(f);
-
-    api.root.addResource('health').addMethod('GET', int(healthFn));
-    api.root.addResource('upload-url').addMethod('POST', int(uploadUrlFn), secured);
-    const wishes = api.root.addResource('wishes');
-    wishes.addMethod('GET', int(listWishesFn)); // public
-    const wish = wishes.addResource('{wishId}');
-    wish.addMethod('GET', int(getWishFn)); // public
-    wish.addResource('claim').addMethod('POST', int(claimWishFn), secured);
-    wish.addResource('review').addMethod('PUT', int(reviewWishFn), secured);
-    wish.addResource('approve').addMethod('POST', int(approveWishFn), secured);
-    wish.addResource('status').addMethod('PATCH', int(updateStatusFn), secured);
+    // Group membership (ngo / donor) is enforced in the handlers from the cognito:groups claim.
+    for (const [operationId, f] of Object.entries(apiFunctions)) {
+      f.addPermission(`${operationId}ApiInvoke`, {
+        principal: new iam.ServicePrincipal('apigateway.amazonaws.com'),
+        sourceArn: api.arnForExecuteApi(),
+      });
+    }
 
     // ---------- Hosting: Amplify (connect the GitHub repo in the Amplify console) ----------
     const amplifyApp = new amplify.CfnApp(this, 'AmplifyApp', {

@@ -6,14 +6,17 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "synth": "cdk synth",
+    "synth:check": "tsx bin/synth-check.ts",
     "deploy": "cdk deploy",
     "diff": "cdk diff",
     "bootstrap": "cdk bootstrap"
   },
   "dependencies": {
-    "aws-cdk-lib": "^2.170.0",
+    "@aws-cdk/aws-lambda-go-alpha": "2.279.0-alpha.0",
+    "aws-cdk-lib": "^2.279.0",
     "constructs": "^10.4.2",
-    "dotenv": "^16.4.5"
+    "dotenv": "^16.4.5",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "aws-cdk": "^2.170.0",
