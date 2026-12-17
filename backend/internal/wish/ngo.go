@@ -49,12 +49,23 @@ func (s *Service) Profile(ctx context.Context, ngoID string) (*NGO, error) {
 	return n, nil
 }
 
-// MaxDropOffEmails bounds the donors emailed by one profile save.
-const MaxDropOffEmails = 50
+// DropOffJob asks the queue worker to email one Claimed wish's donor the NGO drop-off
+// address. It holds ids only: the worker reads the wish, donor and current address itself,
+// so no personal data sits in the queue.
+type DropOffJob struct {
+	NGOID  string `json:"ngoId"`
+	WishID string `json:"wishId"`
+}
+
+// DropOffQueue hands drop-off emails to the queue worker.
+type DropOffQueue interface {
+	// Enqueue queues jobs and returns how many were queued, on error too.
+	Enqueue(ctx context.Context, jobs []DropOffJob) (int, error)
+}
 
 // SaveProfile sets the NGO's name, city and drop-off address. When the address is new or
-// changed, donors of Claimed wishes are emailed it. It returns how many were emailed;
-// email problems are logged and never fail the save.
+// changed, one email per Claimed wish is queued for its donor. It returns how many were
+// queued; queueing problems are logged and never fail the save.
 func (s *Service) SaveProfile(ctx context.Context, ngoID string, in api.NgoProfileInput) (*NGO, int, error) {
 	name, err := profileText("name", in.Name, 120, false)
 	if err != nil {
@@ -83,38 +94,83 @@ func (s *Service) SaveProfile(ctx context.Context, ngoID string, in api.NgoProfi
 	if !known || strings.TrimSpace(oldAddress) == n.Address {
 		return n, 0, nil
 	}
-	return n, s.notifyDropOff(ctx, n), nil
+	return n, s.queueDropOff(ctx, ngoID), nil
 }
 
-// notifyDropOff emails the drop-off address to donors of the NGO's Claimed wishes.
-func (s *Service) notifyDropOff(ctx context.Context, n *NGO) int {
-	page, err := s.store.ListNGOWishes(ctx, NGOListQuery{NGOID: n.NGOID, Status: Claimed, Limit: MaxDropOffEmails})
-	if err != nil {
-		s.log.ErrorContext(ctx, "list claimed wishes for drop-off email", "ngoId", n.NGOID, "err", err)
+// queueDropOff queues one drop-off email per Claimed wish of the NGO, every page of them,
+// and returns how many were queued. The save never waits on SES.
+func (s *Service) queueDropOff(ctx context.Context, ngoID string) int {
+	if s.dropOffs == nil {
+		s.log.ErrorContext(ctx, "no drop-off queue configured", "ngoId", ngoID)
 		return 0
 	}
-	if page.NextCursor != "" {
-		s.log.WarnContext(ctx, "more claimed wishes than one drop-off email batch", "ngoId", n.NGOID, "limit", MaxDropOffEmails)
+	queued := 0
+	q := NGOListQuery{NGOID: ngoID, Status: Claimed, Limit: MaxLimit}
+	for {
+		page, err := s.store.ListNGOWishes(ctx, q)
+		if err != nil {
+			s.log.ErrorContext(ctx, "list claimed wishes for drop-off email", "ngoId", ngoID, "err", err)
+			return queued
+		}
+		jobs := make([]DropOffJob, 0, len(page.Wishes))
+		for _, w := range page.Wishes {
+			if w.DonorID != nil { // claimed before donorId existed: nobody to email
+				jobs = append(jobs, DropOffJob{NGOID: ngoID, WishID: w.WishID})
+			}
+		}
+		n, err := s.dropOffs.Enqueue(ctx, jobs)
+		queued += n
+		if err != nil {
+			s.log.ErrorContext(ctx, "queue drop-off emails", "ngoId", ngoID, "queued", queued, "err", err)
+			return queued
+		}
+		if page.NextCursor == "" {
+			return queued
+		}
+		q.Cursor = page.NextCursor
 	}
-	sent := 0
-	for i := range page.Wishes {
-		w := &page.Wishes[i]
-		if w.DonorID == nil {
-			continue
-		}
-		donor, err := s.store.GetDonor(ctx, *w.DonorID)
-		if err != nil || donor.Email == "" {
-			s.log.ErrorContext(ctx, "no donor email for drop-off update", "wishId", w.WishID, "err", err)
-			continue
-		}
-		if s.trySend(ctx, mail.DropOffUpdate(mail.DropOffDetails{
-			To: donor.Email, DonorName: donor.Name, WishID: w.WishID, WishText: w.WishText,
-			NGOName: n.Name, NGOAddress: n.Address,
-		})) {
-			sent++
-		}
+}
+
+// SendDropOff is the queue worker's job: email one donor the NGO's current drop-off
+// address. A wish that is gone, no longer Claimed, or has no donor, email or address is
+// skipped. Other errors are returned so the queue retries the job.
+func (s *Service) SendDropOff(ctx context.Context, job DropOffJob) error {
+	w, err := s.store.GetWish(ctx, job.WishID)
+	if errors.Is(err, ErrNotFound) {
+		return nil
 	}
-	return sent
+	if err != nil {
+		return fmt.Errorf("drop-off email: %w", err)
+	}
+	if w.NGOID != job.NGOID || w.Status != Claimed || w.DonorID == nil {
+		return nil
+	}
+	n, err := s.store.GetNGO(ctx, job.NGOID)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("drop-off email: %w", err)
+	}
+	if strings.TrimSpace(n.Address) == "" {
+		return nil
+	}
+	donor, err := s.store.GetDonor(ctx, *w.DonorID)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return fmt.Errorf("drop-off email: %w", err)
+	}
+	if err != nil || donor.Email == "" {
+		s.log.ErrorContext(ctx, "no donor email for drop-off update", "wishId", w.WishID)
+		return nil
+	}
+	if err := s.mailer.Send(ctx, mail.DropOffUpdate(mail.DropOffDetails{
+		To: donor.Email, DonorName: donor.Name, WishID: w.WishID, WishText: w.WishText,
+		NGOName: n.Name, NGOAddress: n.Address,
+	})); err != nil {
+		// No recipient, subject or body in the error: they hold personal data.
+		return fmt.Errorf("send drop-off email for wish %s: %w", w.WishID, err)
+	}
+	return nil
 }
 
 // profileText trims v and checks its length. Control characters are rejected, except

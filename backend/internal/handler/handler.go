@@ -5,7 +5,9 @@ package handler
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -37,6 +39,7 @@ type Wishes interface {
 	ListForNGO(ctx context.Context, q wish.NGOListQuery) (wish.Page, error)
 	Profile(ctx context.Context, ngoID string) (*wish.NGO, error)
 	SaveProfile(ctx context.Context, ngoID string, in api.NgoProfileInput) (*wish.NGO, int, error)
+	SendDropOff(ctx context.Context, job wish.DropOffJob) error
 	Reject(ctx context.Context, wishID, ngoID string, reason api.RejectReason) (*wish.Wish, error)
 	NGOWish(ctx context.Context, wishID, ngoID string) (*wish.Wish, string, error)
 	CheckThankYouUpload(ctx context.Context, wishID, ngoID string) error
@@ -394,6 +397,25 @@ func (a *API) PutNGOProfile(ctx context.Context, req Request) (Response, error) 
 		return a.d.Web.Error(ctx, err), nil
 	}
 	return a.d.Web.JSON(http.StatusOK, api.NgoProfileSaveResponse{Data: n.Profile(), NotifiedDonors: notified}), nil
+}
+
+// SendDropOffEmails is the drop-off queue worker, not an API route. A message that fails
+// is reported back, so SQS retries it and, after a few tries, moves it to the dead-letter
+// queue.
+func (a *API) SendDropOffEmails(ctx context.Context, ev events.SQSEvent) (events.SQSEventResponse, error) {
+	var out events.SQSEventResponse
+	for _, m := range ev.Records {
+		var job wish.DropOffJob
+		err := json.Unmarshal([]byte(m.Body), &job)
+		if err == nil {
+			err = a.d.Wishes.SendDropOff(ctx, job)
+		}
+		if err != nil {
+			slog.ErrorContext(ctx, "drop-off email job failed", "messageId", m.MessageId, "err", err)
+			out.BatchItemFailures = append(out.BatchItemFailures, events.SQSBatchItemFailure{ItemIdentifier: m.MessageId})
+		}
+	}
+	return out, nil
 }
 
 // RejectWish (ngo, owner): PendingReview -> Rejected, and the original letter is deleted.

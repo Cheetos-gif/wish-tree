@@ -232,8 +232,9 @@ export interface paths {
     /**
      * Create or update the caller's NGO profile (ngo)
      * @description Sets the name, city and drop-off address that donors are sent after a claim. When the
-     *     address is new or changed, donors of `Claimed` wishes are emailed the new drop-off
-     *     address (up to 50 per save); `notifiedDonors` counts the emails sent.
+     *     address is new or changed, one email per `Claimed` wish is queued for its donor, with
+     *     no upper limit, and a worker sends them within seconds. `notifiedDonors` counts the
+     *     emails queued. A queueing failure is logged and never fails the save.
      */
     put: operations['putNgoProfile'];
     post?: never;
@@ -508,7 +509,7 @@ export interface components {
     };
     NgoProfileSaveResponse: {
       data: components['schemas']['NgoProfile'];
-      /** @description Donors emailed the new drop-off address by this save. */
+      /** @description Drop-off address emails queued by this save (sent shortly after). */
       notifiedDonors: number;
     };
     /** @description A wish the caller claimed. Public fields plus progress; never the child's details. */

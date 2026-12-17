@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -17,6 +18,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/aws-sdk-go-v2/service/sqs"
+	sqstypes "github.com/aws/aws-sdk-go-v2/service/sqs/types"
 
 	"github.com/Cheetos-gif/wish-tree/backend/internal/wish"
 )
@@ -485,4 +488,47 @@ func (l *Letters) Delete(ctx context.Context, key string) error {
 		return fmt.Errorf("delete letter: %w", err)
 	}
 	return nil
+}
+
+// SQS is the part of *sqs.Client used to queue drop-off emails.
+type SQS interface {
+	SendMessageBatch(ctx context.Context, in *sqs.SendMessageBatchInput, optFns ...func(*sqs.Options)) (*sqs.SendMessageBatchOutput, error)
+}
+
+// sqsBatchMax is the most entries one SendMessageBatch takes.
+const sqsBatchMax = 10
+
+// DropOffQueue implements wish.DropOffQueue on one SQS queue.
+type DropOffQueue struct {
+	sqs SQS
+	url string
+}
+
+// NewDropOffQueue returns a DropOffQueue for the queue at queueURL.
+func NewDropOffQueue(client SQS, queueURL string) *DropOffQueue {
+	return &DropOffQueue{sqs: client, url: queueURL}
+}
+
+// Enqueue sends jobs in batches of ten, one JSON message per job, and returns how many
+// were queued. It stops at the first batch that fails in whole or in part.
+func (q *DropOffQueue) Enqueue(ctx context.Context, jobs []wish.DropOffJob) (int, error) {
+	queued := 0
+	for start := 0; start < len(jobs); start += sqsBatchMax {
+		batch := jobs[start:min(start+sqsBatchMax, len(jobs))]
+		entries := make([]sqstypes.SendMessageBatchRequestEntry, len(batch))
+		for i, job := range batch {
+			body, _ := json.Marshal(job) // two strings always marshal
+			entries[i] = sqstypes.SendMessageBatchRequestEntry{Id: aws.String(strconv.Itoa(i)), MessageBody: aws.String(string(body))}
+		}
+		res, err := q.sqs.SendMessageBatch(ctx, &sqs.SendMessageBatchInput{QueueUrl: aws.String(q.url), Entries: entries})
+		if err != nil {
+			return queued, fmt.Errorf("queue drop-off emails: %w", err)
+		}
+		queued += len(res.Successful)
+		if len(res.Failed) > 0 {
+			return queued, fmt.Errorf("queue drop-off emails: %d of %d failed (%s)",
+				len(res.Failed), len(entries), aws.ToString(res.Failed[0].Code))
+		}
+	}
+	return queued, nil
 }

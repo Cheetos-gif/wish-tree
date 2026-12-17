@@ -45,6 +45,7 @@ type env struct {
 	s3        *fakeS3
 	presigner *fakePresigner
 	letters   *fakeLetters
+	sqs       *fakeSQS
 	api       *handler.API
 }
 
@@ -56,6 +57,7 @@ func newEnv(t *testing.T) *env {
 		s3:        &fakeS3{keys: map[string]bool{}},
 		presigner: &fakePresigner{},
 		letters:   &fakeLetters{},
+		sqs:       &fakeSQS{},
 	}
 	svc := wish.NewService(
 		store.New(e.db, store.Tables{Wishes: "Wishes", NGOs: "NGOs", Donors: "Donors"}),
@@ -64,6 +66,7 @@ func newEnv(t *testing.T) *env {
 		cdn+"/",
 		wish.WithClock(func() time.Time { return fixedNow }),
 		wish.WithLetters(store.NewLetters(e.letters, e.letters, "letters-bucket")),
+		wish.WithDropOffQueue(store.NewDropOffQueue(e.sqs, "https://sqs.example.com/drop-off")),
 	)
 	e.api = handler.New(handler.Deps{
 		Wishes:        svc,

@@ -309,8 +309,8 @@ export const en = {
     addressHint: 'Full address with PIN code, and the best time to drop off.',
     save: 'Save profile',
     saved: 'Profile saved.',
-    notified_one: 'We emailed {{count}} donor the new address.',
-    notified_other: 'We emailed {{count}} donors the new address.',
+    notified_one: "We're emailing the new address to {{count}} donor.",
+    notified_other: "We're emailing the new address to {{count}} donors.",
     noNgo: 'Your account is not linked to an NGO yet. Please ask the Wish Tree team.',
   },
   notFound: {

@@ -88,13 +88,14 @@ type Letters interface {
 
 // Service implements the wish use cases.
 type Service struct {
-	store   Store
-	mailer  Mailer
-	notes   Objects
-	letters Letters
-	cdnURL  string
-	now     func() time.Time
-	log     *slog.Logger
+	store    Store
+	mailer   Mailer
+	notes    Objects
+	letters  Letters
+	dropOffs DropOffQueue
+	cdnURL   string
+	now      func() time.Time
+	log      *slog.Logger
 }
 
 // Option configures a Service.
@@ -108,6 +109,10 @@ func WithLogger(l *slog.Logger) Option { return func(s *Service) { s.log = l } }
 
 // WithLetters gives access to the original letters (review screen, deleting rejected ones).
 func WithLetters(l Letters) Option { return func(s *Service) { s.letters = l } }
+
+// WithDropOffQueue sets where drop-off address emails are queued when an NGO saves a new
+// address.
+func WithDropOffQueue(q DropOffQueue) Option { return func(s *Service) { s.dropOffs = q } }
 
 // NewService wires a Service. cdnURL is the CloudFront base URL of the redacted bucket.
 func NewService(store Store, mailer Mailer, notes Objects, cdnURL string, opts ...Option) *Service {

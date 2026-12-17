@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -17,6 +18,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/aws-sdk-go-v2/service/sesv2"
+	"github.com/aws/aws-sdk-go-v2/service/sqs"
+	sqstypes "github.com/aws/aws-sdk-go-v2/service/sqs/types"
 )
 
 // fakeDynamo is an in-memory DynamoDB good enough for the expressions the store builds:
@@ -27,6 +30,7 @@ type fakeDynamo struct {
 	tables map[string]map[string]map[string]types.AttributeValue // table -> key -> item
 
 	updateErr error // returned by UpdateItem instead of applying it
+	getErr    error // returned by GetItem
 	queryFn   func(*dynamodb.QueryInput) (*dynamodb.QueryOutput, error)
 	queries   []*dynamodb.QueryInput
 }
@@ -64,6 +68,9 @@ func keyOf(table string, key map[string]types.AttributeValue) string {
 func (f *fakeDynamo) GetItem(_ context.Context, in *dynamodb.GetItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.GetItemOutput, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.getErr != nil {
+		return nil, f.getErr
+	}
 	return &dynamodb.GetItemOutput{Item: f.tables[*in.TableName][keyOf(*in.TableName, in.Key)]}, nil
 }
 
@@ -227,6 +234,42 @@ func (f *fakeS3) HeadObject(_ context.Context, in *s3.HeadObjectInput, _ ...func
 		return &s3.HeadObjectOutput{}, nil
 	}
 	return nil, &s3types.NotFound{}
+}
+
+// fakeSQS is the drop-off queue: it records message bodies, and can fail a whole call
+// (err) or report every entry as failed (rejectAll).
+type fakeSQS struct {
+	mu        sync.Mutex
+	bodies    []string
+	err       error
+	rejectAll bool
+}
+
+func (f *fakeSQS) SendMessageBatch(_ context.Context, in *sqs.SendMessageBatchInput, _ ...func(*sqs.Options)) (*sqs.SendMessageBatchOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return nil, f.err
+	}
+	if len(in.Entries) > 10 {
+		return nil, errors.New("fake: more than 10 entries in one batch")
+	}
+	out := &sqs.SendMessageBatchOutput{}
+	for _, e := range in.Entries {
+		if f.rejectAll {
+			out.Failed = append(out.Failed, sqstypes.BatchResultErrorEntry{Id: e.Id, Code: strPtr("InternalError")})
+			continue
+		}
+		f.bodies = append(f.bodies, *e.MessageBody)
+		out.Successful = append(out.Successful, sqstypes.SendMessageBatchResultEntry{Id: e.Id})
+	}
+	return out, nil
+}
+
+func (f *fakeSQS) queued() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.bodies)
 }
 
 // fakePresigner signs nothing; it records each form's key and conditions.
