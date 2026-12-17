@@ -1,0 +1,28 @@
+# deps
+node_modules/
+
+# secrets / local config (never commit)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.aws/
+
+# build output
+dist/
+build/
+cdk.out/
+*.tsbuildinfo
+coverage/
+
+# cdk
+cdk.context.json
+
+# misc
+.DS_Store
+Thumbs.db
+*.log
+.vscode/*
+!.vscode/extensions.json
+.idea/
