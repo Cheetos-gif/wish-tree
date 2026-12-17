@@ -2,16 +2,16 @@
 
 Built for **Winter Hacks** (WeMakeDevs x AWS Builder Center).
 
-NGO staff upload photos of kids' handwritten Christmas wishes. An AWS pipeline reads the handwriting (Textract), extracts the wish, age and a gift idea and hides names (Bedrock), and blurs faces (Rekognition). NGO staff review and approve each wish. Donors browse a public wish board, claim a wish and send the gift to the NGO. The NGO marks the wish delivered and uploads a thank-you note, and the donor gets an email (SES).
+NGO staff upload photos of children's handwritten wish letters. An AWS pipeline reads the letter (Bedrock vision for Hindi and English handwriting), pulls out the wish, age and a gift idea, hides names and blurs faces. NGO staff check each wish against the original letter and publish it, or turn it down. Donors browse a public wish board in English or Hindi, grant a wish and send the gift to the NGO. The NGO marks the gift received and delivered and uploads a thank-you note. The donor gets an email when they claim and when the gift is delivered.
 
-> Status: **API implemented** (Go handlers, status flow, emails, tests). The AI pipeline (`backend/src/handlers/pipeline.ts`) and the frontend pages are still stubs. Nothing has been deployed from this branch yet.
+> Status: **API, web app and infrastructure implemented and tested offline.** The AI pipeline (`backend/src/handlers/pipeline.ts`) is still a stub; `scripts/seed-demo.sh` fills a deployed stack with sample wishes so the app works end to end without it. Nothing has been deployed from this branch yet.
 
 ## Architecture
 
 ```
  NGO staff ──upload──▶ S3 (private: letters/) ──ObjectCreated──▶ Pipeline Lambda
-                                                                   │ Textract  (read handwriting)
-                                                                   │ Bedrock   (wish, age, gift idea, redact names)
+                                                                   │ Bedrock   (read Hindi/English handwriting,
+                                                                   │            wish, age, gift idea, redact names)
                                                                    │ Rekognition (blur faces)
                                                                    ▼
                           S3 (redacted images) ◀── redacted image    DynamoDB Wishes (PendingReview)
@@ -29,47 +29,53 @@ NGO staff upload photos of kids' handwritten Christmas wishes. An AWS pipeline r
 
 `openapi/openapi.yaml` is the single source of truth for the API. API Gateway is built from it (`SpecRestApi`), and the Go and TypeScript types are generated from it.
 
-Wish lifecycle (`WishStatus`): `PendingReview` → `Open` → `Claimed` → `GiftReceived` → `Delivered`.
+Wish lifecycle (`WishStatus`): `PendingReview` → `Open` → `Claimed` → `GiftReceived` → `Delivered`, or `PendingReview` → `Rejected` when the NGO turns a letter down.
 
-| Concern     | Service                                                                              |
-| ----------- | ------------------------------------------------------------------------------------ |
-| Hosting     | Amplify                                                                              |
-| API         | API Gateway REST from OpenAPI + Lambda (Go, `provided.al2023`, arm64)                |
-| Auth        | Cognito user pool, groups `ngo` and `donor`, post-confirmation trigger (Go)          |
-| Data        | DynamoDB `Wishes` (GSIs `status-city-index`, `ngoId-status-index`), `NGOs`, `Donors` |
-| Storage     | Private S3 bucket (originals, `letters/` prefix); redacted bucket behind CloudFront  |
-| AI pipeline | Textract, Bedrock, Rekognition (Lambda on Node 26, TypeScript)                       |
-| Email       | SES                                                                                  |
-| Cost guard  | AWS Budget, $10/month, emails at 50% / 80% actual and 100% forecast                  |
+| Concern     | Service                                                                                                   |
+| ----------- | --------------------------------------------------------------------------------------------------------- |
+| Hosting     | Amplify                                                                                                   |
+| API         | API Gateway REST from OpenAPI + Lambda (Go, `provided.al2023`, arm64)                                     |
+| Auth        | Cognito user pool, groups `ngo` and `donor`, post-confirmation trigger (Go)                               |
+| Data        | DynamoDB wishes (GSIs `status-city-index`, `ngoId-status-index`, `donorId-claimedAt-index`), NGOs, donors |
+| Storage     | Private S3 bucket (originals, `letters/` prefix); redacted bucket behind CloudFront                       |
+| AI pipeline | Bedrock, Rekognition, Textract (Lambda on Node 26, TypeScript; stub for now)                              |
+| Email       | SES                                                                                                       |
+| Cost guard  | AWS Budget, $10/month, emails at 50% / 80% actual and 100% forecast                                       |
 
-Region: `ap-south-1`. Everything is one CDK stack: `infra/lib/wish-tree-stack.ts`.
+Everything is one CDK stack per stage, `WishTree-<stage>` (`infra/lib/wish-tree-stack.ts`). The region defaults to `ap-south-1` and every fixed name has the stage in it (`wish-tree-dev-wishes`), so `dev` and `prod` can share an account. See Deploy for the settings.
 
 API routes (full contract, schemas and errors in `openapi/openapi.yaml`):
 
-| Method | Path                       | Auth  | Handler         | What it does                                                                |
-| ------ | -------------------------- | ----- | --------------- | --------------------------------------------------------------------------- |
-| GET    | `/health`                  | none  | `health`        | Liveness check                                                              |
-| POST   | `/upload-url`              | ngo   | `uploadUrl`     | Presigned PUT URL for one letter photo (5 min). The storage key isn't shown |
-| GET    | `/wishes`                  | none  | `listWishes`    | Wish board: `status` (default `Open`), `city`, `minPrice`, `maxPrice`, page |
-| GET    | `/wishes/{wishId}`         | none  | `getWish`       | One public wish. Wishes still in review are a 404                           |
-| POST   | `/wishes/{wishId}/claim`   | donor | `claimWish`     | `Open` → `Claimed` (atomic). Emails the donor the NGO drop-off address      |
-| GET    | `/ngo/wishes`              | ngo   | `listNgoWishes` | The caller's NGO wishes, optional `status`, paged (review queue, dashboard) |
-| GET    | `/ngo/profile`             | ngo   | `getNgoProfile` | The caller's NGO name, city and drop-off address. `404` until set           |
-| PUT    | `/ngo/profile`             | ngo   | `putNgoProfile` | Set name, city and drop-off address                                         |
-| PUT    | `/wishes/{wishId}/review`  | ngo   | `reviewWish`    | Edit wish text, city, age, gift idea or price while `PendingReview`         |
-| POST   | `/wishes/{wishId}/approve` | ngo   | `approveWish`   | `PendingReview` → `Open`                                                    |
-| PATCH  | `/wishes/{wishId}/status`  | ngo   | `updateStatus`  | `Claimed` → `GiftReceived` → `Delivered`. Delivered emails the donor        |
+| Method | Path                       | Auth  | Handler         | What it does                                                                     |
+| ------ | -------------------------- | ----- | --------------- | -------------------------------------------------------------------------------- |
+| GET    | `/health`                  | none  | `health`        | Liveness check                                                                   |
+| POST   | `/upload-url`              | ngo   | `uploadUrl`     | Presigned POST form for one letter or thank-you photo (10 MB cap, 5 min)         |
+| GET    | `/wishes`                  | none  | `listWishes`    | Wish board: `status` (default `Open`), `city`, `minPrice`, `maxPrice`, page      |
+| GET    | `/wishes/{wishId}`         | none  | `getWish`       | One public wish. Wishes in review or turned down are a 404                       |
+| POST   | `/wishes/{wishId}/claim`   | donor | `claimWish`     | `Open` → `Claimed` (atomic). Emails the donor the NGO drop-off address           |
+| GET    | `/me/wishes`               | donor | `listMyWishes`  | The caller's claimed wishes, newest first, paged                                 |
+| GET    | `/me/wishes/{wishId}`      | donor | `getMyWish`     | One of the caller's claimed wishes, with its progress                            |
+| GET    | `/ngo/wishes`              | ngo   | `listNgoWishes` | The caller's NGO wishes, optional `status`, paged (review queue, dashboard)      |
+| GET    | `/ngo/wishes/{wishId}`     | ngo   | `getNgoWish`    | One wish for review, with a 5-minute link to the original letter while in review |
+| GET    | `/ngo/profile`             | ngo   | `getNgoProfile` | The caller's NGO name, city and drop-off address. `404` until set                |
+| PUT    | `/ngo/profile`             | ngo   | `putNgoProfile` | Set them. A new address is emailed to donors of `Claimed` wishes (up to 50)      |
+| PUT    | `/wishes/{wishId}/review`  | ngo   | `reviewWish`    | Edit wish text, city, age, gift idea or price while `PendingReview`              |
+| POST   | `/wishes/{wishId}/approve` | ngo   | `approveWish`   | `PendingReview` → `Open`                                                         |
+| POST   | `/wishes/{wishId}/reject`  | ngo   | `rejectWish`    | `PendingReview` → `Rejected` with a reason. Deletes the original letter          |
+| PATCH  | `/wishes/{wishId}/status`  | ngo   | `updateStatus`  | `Claimed` → `GiftReceived` → `Delivered`. `Delivered` emails the donor           |
 
 How the API behaves:
 
 - **Token.** The frontend must send the Cognito **ID token** (not the access token) as `Authorization: Bearer <idToken>`. The handlers read `cognito:groups`, `email`, `name` and `custom:ngoId`, which only the ID token carries.
 - **Groups.** Every confirmed self sign-up is added to `donor` by the post-confirmation trigger. NGO staff are set up by an admin (see Deploy): group `ngo` plus the `custom:ngoId` attribute. Users can read `custom:ngoId` but can't change it; only an admin can. Each handler checks `cognito:groups` and answers `403` for the wrong group, and an `ngo` user without `custom:ngoId` gets `403` ("No NGO is linked to your account yet"). NGOs can only touch their own wishes (`403` otherwise).
-- **Claim without a drop-off address.** If the NGO has no profile or no address yet, the claim still succeeds, no email is sent, and the response has `dropOffAvailable: false` plus a `notice` to show the donor. Nothing emails the donor later when the NGO adds the address.
+- **Claim without a drop-off address.** If the NGO has no profile or no address yet, the claim still succeeds, no email is sent, and the response has `dropOffAvailable: false` plus a `notice` to show the donor. When the NGO later saves its address with `PUT /ngo/profile`, donors of its `Claimed` wishes get it by email.
 - **Throttling.** Stage: 10 requests/s, burst 20. `POST /wishes/{wishId}/claim` and `POST /upload-url`: 2 requests/s, burst 5. Over the limit, API Gateway answers `429` with code `too_many_requests`. Limits are in `API_THROTTLE` in the stack.
-- **Status flow.** `PendingReview` → `Open` → `Claimed` → `GiftReceived` → `Delivered`, one step at a time. Anything else is `409`. Every move is a DynamoDB conditional write on the current status, so two donors can't claim the same wish: the second gets `409`.
+- **Status flow.** `PendingReview` → `Open` → `Claimed` → `GiftReceived` → `Delivered`, one step at a time, or `PendingReview` → `Rejected`. Anything else is `409`. Every move is a DynamoDB conditional write on the current status, so two donors can't claim the same wish: the second gets `409`.
 - **Privacy.** Public responses are an allowlist: no original letter key, donor, NGO id, child name, school or address. NGO responses never include the original letter key or the donor either. Emails only link redacted images through CloudFront.
 - **Emails.** Sent with SES as plain text. If sending fails, the status change still stands and the response says `emailSent: false`. The donor profile is created from the token (`email`, `name`) on the first claim.
-- **Uploads.** JPEG or PNG only (Textract and Rekognition accept nothing else). The presigned PUT URL is signed for the returned `Content-Type`; the browser must send exactly that header.
+- **Uploads.** JPEG or PNG only. `POST /upload-url` returns a presigned POST form whose policy pins the key, the content type and a 10 MB size cap, so S3 itself refuses anything else. The browser posts every form field, then the file last.
+- **Original letters.** Only the owning NGO sees one, through `GET /ngo/wishes/{wishId}` while the wish is in review: a presigned GET link that lasts 5 minutes and is sent with `Cache-Control: no-store`. Turning a letter down deletes the original.
+- **City names.** Tidied on review and approve and in the board filter (trimmed, single spaces, each word capitalized), so `new delhi` finds `New Delhi`.
 - **Logs.** JSON logs with two-week retention. A redacting handler removes email addresses and fields such as names, letter text, addresses and tokens before anything is written. API access logs hold only request id, time, route, status and latency.
 - **Pagination.** `limit` (1 to 50, default 20) and an opaque `cursor`; responses are `{ "data": [...], "meta": { "hasNext", "nextCursor" } }`. Pass `nextCursor` back as `cursor`. Wishes without a price are left out when a price filter is set.
 - **Errors.** Always `{ "error": { "code", "message", "details"? } }` with `code` one of `validation_error`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `too_many_requests`, `internal_error`. API Gateway's own validation and auth errors use the same shape.
@@ -77,19 +83,50 @@ How the API behaves:
 Contracts with the AI pipeline:
 
 - Uploads land at `letters/{ngoId}/{uploadId}.{jpg|png}` in the private letters bucket. The pipeline creates the wish in `PendingReview` with that `ngoId`.
-- A thank-you note is a redacted image the pipeline (or NGO tooling) puts in the redacted bucket at `thank-you/{wishId}/{name}.{jpg|jpeg|png}`. The NGO passes that path as `thankYouNotePath` when marking the wish `Delivered`; the API checks it exists and emails the donor its CloudFront URL.
+- Thank-you notes go through the same private bucket: `POST /upload-url` with `purpose: thankYou` and the `wishId` returns a form for `thank-you/{ngoId}/{wishId}/{uploadId}.{ext}` and the path where the pipeline must write the redacted copy (`thank-you/{wishId}/{uploadId}.{ext}` in the redacted bucket). The NGO passes that path as `thankYouNotePath` when marking the wish `Delivered`. If the redacted copy is not there yet, the API answers `409 note_not_ready` and changes nothing; the web app then offers to mark it delivered without the note.
+- Keys whose upload id starts with `demo-` come from `scripts/seed-demo.sh`, which writes their wishes itself. The pipeline must skip them.
+- The full contract is the comment at the top of `backend/src/handlers/pipeline.ts`.
 - Pipeline permissions are explicit: read `letters/*`, write the redacted bucket, `PutItem` on `Wishes`, `GetItem` on `NGOs`, Textract, Rekognition, and `InvokeModel` on the one Bedrock model. If the pipeline needs more, add the exact action in the stack.
+
+## Web app
+
+React 18, Vite, TypeScript, Tailwind and React Router, in `frontend/`. Mobile first, large text, plain words, one main action per screen.
+
+| Route                        | Who   | Page                                                                  |
+| ---------------------------- | ----- | --------------------------------------------------------------------- |
+| `/`                          | all   | Wish board, filter by city and price band                             |
+| `/wishes/:wishId`            | all   | One wish; donors grant it after a confirm step                        |
+| `/sign-in`                   | all   | Sign in, sign up, confirm email, forgot password, new password, MFA   |
+| `/wishes/:wishId/claimed`    | donor | Thank you, where to send the gift, what happens next                  |
+| `/my-wishes`                 | donor | Wishes I granted                                                      |
+| `/wishes/:wishId/status`     | donor | Progress of one wish, and the thank-you note when delivered           |
+| `/ngo`                       | ngo   | Dashboard: counts by status, next steps                               |
+| `/ngo/upload`                | ngo   | Upload letter photos (several at once, progress, retry)               |
+| `/ngo/wishes`                | ngo   | Letters by status (to check, on the board, granted, delivered, ...)   |
+| `/ngo/wishes/:wishId/review` | ngo   | Original letter next to the redacted card; edit, publish or turn down |
+| `/ngo/wishes/:wishId`        | ngo   | A granted wish: gift received, thank-you note upload, delivered       |
+| `/ngo/profile`               | ngo   | NGO name, city and drop-off address                                   |
+
+How it is built:
+
+- **Auth.** `amazon-cognito-identity-js` (SRP, so the password never leaves the browser). The API gets the Cognito ID token. Tokens are kept in `sessionStorage` (gone when the tab closes), never `localStorage`. Routes are guarded by group; the API checks the group again.
+- **API client.** `openapi-fetch` typed from the generated `shared/src/api/openapi.gen.ts`, with React Query for caching and retries. Uploads use the presigned POST form with XHR for progress.
+- **Languages.** English and Hindi with `react-i18next` (`src/i18n/en.ts`, `hi.ts`); the switch is in the header and the choice is remembered. The Hindi text needs a check by a native speaker.
+- **Accessibility.** WCAG AA contrast (darker berry shades for text and buttons), 44 px tap targets, visible focus, a skip link, labelled fields with hints and errors linked by `aria-describedby`, focus moves to each new page title, reduced motion respected. axe-core runs on every page in the tests; colour contrast was checked by hand against the palette because jsdom can't compute it.
+- **Speed.** Each route is its own chunk, so donors never download the NGO screens. Fonts are self-hosted.
+- **Security.** No `dangerouslySetInnerHTML`. Images show only from the CDN (redacted) or, for the original letter, an `https` S3 link from the API; anything else is dropped. Sign-in redirects only go to same-site paths. Amplify sends a strict Content Security Policy (no inline script or style; only the stack's API, Cognito, CDN and letters bucket) plus HSTS, `nosniff`, `X-Frame-Options: DENY` and a strict referrer policy (`infra/lib/security-headers.ts`).
 
 ## Folders
 
 | Folder                                                   | What's in it                                                                                   |
 | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | `shared/`                                                | `@wish-tree/shared`: `Wish`, `NGO`, `Donor`, `WishStatus`, API types in `src/api` (generated)  |
-| `frontend/`                                              | React + Vite + TS + Tailwind + React Router; 9 placeholder pages in `src/pages`                |
+| `frontend/`                                              | React web app (see Web app); tests in `src/test`                                               |
 | `openapi/`                                               | `openapi.yaml`, the API contract                                                               |
 | `backend/`                                               | Go module: `cmd/<handler>` per Lambda, `internal/` packages; `src/handlers/pipeline.ts` (Node) |
 | `scripts/`                                               | `gen-api.sh`, `check-generated.sh`, `check-go.sh`, `seed-demo.sh` (demo data)                  |
-| `infra/`                                                 | AWS CDK app (`bin/`) and the single stack (`lib/`)                                             |
+| `infra/`                                                 | AWS CDK app (`bin/`), the stack, settings and security headers (`lib/`)                        |
+| `amplify.yml`                                            | Amplify Hosting build for the monorepo                                                         |
 | `eslint.config.mjs`, `.prettierrc`, `tsconfig.base.json` | shared tooling config                                                                          |
 
 ## Local setup
@@ -104,16 +141,17 @@ cp .env.example .env        # fill in values; never commit .env
 npm run dev                 # frontend at http://localhost:5173
 ```
 
-The frontend runs without any AWS resources (pages are placeholders). `VITE_*` values in `.env` are only needed once you call the deployed API.
+Without the `VITE_*` values the app still opens: pages say the app is not connected to a server yet, and sign-in fails with a general error. Fill them from the stack outputs to use a deployed stack.
 
 Checks:
 
 - `npm run build`: type-checks every workspace, builds the frontend.
 - `npm run lint`: ESLint + Prettier check. `npm run format` fixes formatting.
+- `npm test`: the web app tests (Vitest, Testing Library, axe-core) and the infra settings tests.
 - `npm run test:go`: `gofmt`, `go vet`, `golangci-lint` (if installed) and `go test -race ./...` for `backend/`.
 - `npm run check:generated`: fails if the generated API types are out of date with the spec.
-- `npm run synth:check -w infra`: synthesizes the stack with placeholder settings, no AWS account needed. Builds the Go binaries and runs cdk-nag (AwsSolutions) on the template; any finding that isn't fixed or acknowledged fails it.
-- `npm run check`: build, lint, Go checks and the generated-types check together.
+- `npm run synth:check -w infra`: synthesizes a `dev` and a `prod` stack with placeholder settings, no AWS account needed. Builds the Go binaries, runs cdk-nag (AwsSolutions) and fails on any unacknowledged finding or on a resource name the two stages would share.
+- `npm run check`: build, lint, tests, Go checks and the generated-types check together.
 
 CI (`.github/workflows/check.yml`) runs `npm run check` and `synth:check` on every pull request, with Node 22 and the Go version from `backend/go.mod`. It has no AWS credentials.
 
@@ -129,15 +167,21 @@ CI (`.github/workflows/check.yml`) runs `npm run check` and `synth:check` on eve
 One person deploys the shared dev stack; everyone else points their `.env` at it.
 
 1. Configure credentials: `aws configure sso` (or `aws configure`), set `AWS_PROFILE` in `.env`.
-2. Fill the infra values in `.env`: `SES_SENDER_EMAIL`, `BUDGET_ALERT_EMAIL`, `BEDROCK_MODEL_ID`, `BEDROCK_REGION`, `FRONTEND_ORIGIN`, and in the SES sandbox `SES_SANDBOX_RECIPIENTS`. `FRONTEND_ORIGIN` is exactly one origin (no list, no `*`); it is the only origin API CORS and the letters bucket CORS allow, so local dev and the Amplify site can't both work against one deploy.
-3. Once per account/region: `npm run bootstrap -w infra` (CDK bootstrap for `ap-south-1`).
+2. Fill the infra values in `.env` (all listed in `.env.example`):
+   - `STAGE` (default `dev`): names the stack `WishTree-<stage>` and every fixed resource name, so stages can share an account.
+   - `WISH_TREE_REGION` (default `ap-south-1`). The stack ignores `AWS_REGION`, so a CLI profile can't move it by accident.
+   - `SES_SENDER_EMAIL`, `BUDGET_ALERT_EMAIL`, and in the SES sandbox `SES_SANDBOX_RECIPIENTS`.
+   - `BEDROCK_MODEL_ID` and `BEDROCK_REGION` (default: the stack region). An id that starts with `apac.`, `us.`, `eu.` or `global.` is a cross-region inference profile; the stack then allows the profile and its model in any region of that geography. `apac.` keeps letters in Asia Pacific.
+   - `FRONTEND_ORIGIN`: exactly one origin (no list, no `*`). It is the only origin API CORS and the letters bucket CORS allow, so local dev and the Amplify site can't both work against one deploy.
+   - `AMPLIFY_BRANCH` (default `main`).
+3. Once per account and region: `npm run bootstrap -w infra`.
 4. `npm run deploy`. Approve the IAM changes.
 5. Confirm the emails AWS sends: the SES sender verification and the Budgets subscription.
-6. Email (SES). New accounts are in the SES sandbox: mail only goes to verified addresses. Either verify each demo donor address (SES console → Identities → Create identity → Email address, then click the link) and list them in `SES_SANDBOX_RECIPIENTS` so the Lambdas may send to them, or request production access (SES console → Account dashboard → Request production access; AWS usually answers within a day). Lambdas may send only from `SES_SENDER_EMAIL`.
-7. Bedrock: in the Bedrock console (region `BEDROCK_REGION`) → Model access, enable the model in `BEDROCK_MODEL_ID`. The pipeline may invoke only that foundation model. A cross-region inference profile id (`us.`/`apac.` prefix) needs a policy change in the stack.
-8. Copy the stack outputs into `.env` (`ApiUrl` → `VITE_API_URL`, `UserPoolId` → `VITE_COGNITO_USER_POOL_ID`, `UserPoolClientId` → `VITE_COGNITO_CLIENT_ID`, `CdnUrl` → `VITE_CDN_URL`).
-9. Frontend hosting: the stack creates the Amplify app and its `main` branch with the `VITE_*` variables preset. Connect the GitHub repo in the Amplify console (the build spec is `frontend/amplify.yml`), then set `FRONTEND_ORIGIN` to the Amplify URL and redeploy so CORS allows it.
-10. NGO staff and demo data: `STAGE=dev ./scripts/seed-demo.sh seed` writes three sample NGOs and twelve sample wishes in every status, with drawn sample pictures (no real children or letters). The staff member signs up in the app, then `STAGE=dev ./scripts/seed-demo.sh link <their email> demo-ngo-1` sets `custom:ngoId`, adds them to `ngo` and removes them from `donor`. They sign in again to get the new token. An NGO can also set its own name, city and address with `PUT /ngo/profile`.
+6. Email (SES). New accounts are in the SES sandbox: mail only goes to verified addresses. Either verify each demo donor address (SES console → Identities → Create identity → Email address, then click the link) and list them in `SES_SANDBOX_RECIPIENTS` so the Lambdas may send to them, or request production access (SES console → Account dashboard → Request production access). Lambdas may send only from `SES_SENDER_EMAIL`.
+7. Bedrock: in the Bedrock console (region `BEDROCK_REGION`) → Model access, enable the model behind `BEDROCK_MODEL_ID`.
+8. Copy the stack outputs into `.env` for local dev (`ApiUrl` → `VITE_API_URL`, `UserPoolId` → `VITE_COGNITO_USER_POOL_ID`, `UserPoolClientId` → `VITE_COGNITO_CLIENT_ID`, `CdnUrl` → `VITE_CDN_URL`).
+9. Frontend hosting: the stack creates the Amplify app with the `VITE_*` variables, the security headers and the build spec (`amplify.yml` at the repo root, which installs from the root and builds `shared` and `frontend`). Connect the GitHub repo in the Amplify console, then set `FRONTEND_ORIGIN` to the Amplify URL and deploy again so CORS allows it.
+10. Demo data and NGO staff: `STAGE=dev ./scripts/seed-demo.sh seed` writes three sample NGOs and twelve sample wishes in every status (two waiting for review, two in Hindi), with drawn sample pictures (no real children or letters). An NGO staff member signs up in the app, then `STAGE=dev ./scripts/seed-demo.sh link <their email> demo-ngo-1` sets `custom:ngoId`, adds them to `ngo` and removes them from `donor`. They sign in again to get the new token, and can set the NGO's name, city and address on the profile page.
 11. Smoke test: `curl <ApiUrl>health`.
 
 Notes:
@@ -147,21 +191,21 @@ Notes:
 
 ## Security review
 
-`synth:check` runs cdk-nag. Findings we fixed: least-privilege IAM with explicit actions (no `grant*` wildcards), SES scoped to the sender identity, Bedrock scoped to one model, PITR on all tables, S3 access logs for both buckets, API access logs, optional TOTP MFA, latest Node runtime. Findings we accepted, with the reason in `acceptNagFindings()` in the stack:
+`synth:check` runs cdk-nag. Findings we fixed: least-privilege IAM with explicit actions (no `grant*` wildcards), SES scoped to the sender identity, Bedrock scoped to one model (or one inference profile and its model), PITR on all tables, S3 access logs for both buckets, API access logs, optional TOTP MFA, latest Node runtime. Findings we accepted, with the reason in `acceptNagFindings()` in the stack:
 
-| Rule            | Why it is accepted                                                                      |
-| --------------- | --------------------------------------------------------------------------------------- |
-| IAM4 (Lambda)   | `AWSLambdaBasicExecutionRole` only writes CloudWatch Logs                               |
-| IAM4 (API)      | API Gateway's account role for access logs, the documented managed policy               |
-| IAM5            | `letters/*`, `thank-you/*`, redacted `*` prefixes; Textract and Rekognition need `*`    |
-| COG2            | MFA is optional so demo donors can sign up; NGO staff should turn it on                 |
-| COG8            | Cognito Plus is billed per user, over the $10 budget                                    |
-| APIG2           | Request validators are in the OpenAPI definition, which cdk-nag can't see               |
-| APIG3, CFR2     | WAF costs more than the budget; throttling limits abuse instead                         |
-| APIG6           | Execution logs can hold request bodies and can't get a retention; access logs are on    |
-| CFR1            | No country restriction needed for redacted images                                       |
-| CFR3            | CloudFront standard logs need an ACL bucket; the origin bucket has S3 access logs       |
-| CFR4            | The default `cloudfront.net` certificate can't set a minimum TLS; needs a custom domain |
-| S1 (log bucket) | The access-log bucket doesn't log itself                                                |
+| Rule            | Why it is accepted                                                                                                               |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| IAM4 (Lambda)   | `AWSLambdaBasicExecutionRole` only writes CloudWatch Logs                                                                        |
+| IAM4 (API)      | API Gateway's account role for access logs, the documented managed policy                                                        |
+| IAM5            | `letters/*`, `thank-you/*`, redacted `*` prefixes; Textract and Rekognition need `*`; an inference profile's model in any region |
+| COG2            | MFA is optional so demo donors can sign up; NGO staff should turn it on                                                          |
+| COG8            | Cognito Plus is billed per user, over the $10 budget                                                                             |
+| APIG2           | Request validators are in the OpenAPI definition, which cdk-nag can't see                                                        |
+| APIG3, CFR2     | WAF costs more than the budget; throttling limits abuse instead                                                                  |
+| APIG6           | Execution logs can hold request bodies and can't get a retention; access logs are on                                             |
+| CFR1            | No country restriction needed for redacted images                                                                                |
+| CFR3            | CloudFront standard logs need an ACL bucket; the origin bucket has S3 access logs                                                |
+| CFR4            | The default `cloudfront.net` certificate can't set a minimum TLS; needs a custom domain                                          |
+| S1 (log bucket) | The access-log bucket doesn't log itself                                                                                         |
 
-The IAM policies were not validated with IAM Access Analyzer (no AWS account access while building this), so review them before the first deploy. Presigned PUT URLs can't limit the upload size; the pipeline should reject oversized images.
+The IAM policies were not validated with IAM Access Analyzer (no AWS account access while building this), so review them before the first deploy. Uploads are capped at 10 MB by the presigned POST policy. Photos are not resized or stripped of EXIF data in the browser; the pipeline should drop metadata when it writes the redacted copy.
