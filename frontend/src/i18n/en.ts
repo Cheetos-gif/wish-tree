@@ -267,6 +267,7 @@ export const en = {
       duplicate: 'Already uploaded',
       other: 'Another reason',
     },
+    rejectWarning: "The letter photo will be deleted. You can't undo this.",
     rejectConfirm: 'Turn down',
     rejected: 'Turned down. The photo has been deleted.',
     notInReview: 'This letter is no longer waiting for review.',
