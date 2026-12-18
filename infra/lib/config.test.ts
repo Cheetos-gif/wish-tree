@@ -121,6 +121,13 @@ describe('bedrockModelArns', () => {
       'arn:aws:bedrock:*::foundation-model/anthropic.m-v1:0',
     ]);
   });
+
+  it('treats an India geographic profile as an inference profile', () => {
+    assert.deepEqual(bedrockModelArns('aws', '123', 'ap-south-1', 'in.anthropic.m-v1:0'), [
+      'arn:aws:bedrock:ap-south-1:123:inference-profile/in.anthropic.m-v1:0',
+      'arn:aws:bedrock:*::foundation-model/anthropic.m-v1:0',
+    ]);
+  });
 });
 
 describe('security headers', () => {

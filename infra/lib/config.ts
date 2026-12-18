@@ -120,7 +120,7 @@ export function readConfig(env: Env): DeployConfig {
 export const stackName = (stage: string) => `WishTree-${stage}`;
 
 /**
- * Bedrock model ids with a geography prefix (apac., us., eu., global. ...) are cross-region
+ * Bedrock model ids with a geography prefix (in., apac., us., eu., global. ...) are cross-region
  * inference profiles. A profile can route the call to another region in its geography, so the
  * pipeline needs the profile plus the underlying model in any region.
  */
@@ -140,5 +140,5 @@ export function bedrockModelArns(
 
 /** The model behind a cross-region inference profile id, or undefined for a plain model id. */
 export function inferenceProfileModel(modelId: string): string | undefined {
-  return /^(?:us|eu|apac|jp|au|ca|us-gov|global)\.(.+)$/.exec(modelId)?.[1];
+  return /^(?:us|eu|apac|in|jp|au|ca|us-gov|global)\.(.+)$/.exec(modelId)?.[1];
 }
