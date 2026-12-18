@@ -1,7 +1,16 @@
 // Tests for the Node scripts in scripts/. Each test works in its own temporary folder whose path
 // contains spaces; nothing here reads or writes the checkout.
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -63,7 +72,8 @@ describe('run', () => {
     );
     const [seenCwd, ...seen] = JSON.parse(stdout);
     assert.deepEqual(seen, args);
-    assert.equal(path.resolve(seenCwd), path.resolve(cwd));
+    // macOS temp folders are reached through a symlink (/var is /private/var).
+    assert.equal(await realpath(seenCwd), await realpath(cwd));
   });
 
   test('rejects a nonzero exit with the exit code', async () => {

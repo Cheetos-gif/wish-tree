@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -32,8 +33,12 @@ func TestSessionsSurviveRestartAndExpire(t *testing.T) {
 	if strings.Contains(string(raw), tok) || strings.Contains(string(raw), strings.TrimPrefix(tok, "local.")) {
 		t.Error("token stored in clear")
 	}
-	if info, _ := os.Stat(filepath.Join(dir, sessionFile)); info.Mode().Perm() != 0o600 {
-		t.Errorf("mode %v", info.Mode().Perm())
+	info, err := os.Stat(filepath.Join(dir, sessionFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := info.Mode().Perm(), privateFileMode(); got != want {
+		t.Errorf("mode %v, want %v", got, want)
 	}
 
 	// A new process (API restart) still knows the session.
@@ -116,4 +121,14 @@ func TestIdentitiesAreFixed(t *testing.T) {
 	if _, ok := identityByEmail("admin@local.test"); ok {
 		t.Error("unexpected identity")
 	}
+}
+
+// privateFileMode is the mode os.Stat reports for a file written with 0600. Windows has no
+// group or other bits: Go reports 0666 for any writable file there, and access is limited by
+// the state folder's ACL instead.
+func privateFileMode() os.FileMode {
+	if runtime.GOOS == "windows" {
+		return 0o666
+	}
+	return 0o600
 }
