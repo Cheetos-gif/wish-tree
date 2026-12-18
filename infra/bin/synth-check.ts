@@ -47,7 +47,8 @@ try {
   process.exit(1);
 }
 assertUniqueNames(path.join(outdir));
-console.log(`Synth OK, cdk-nag clean: ${outdir}`);
+assertLocalTablesMatch(path.join(outdir));
+console.log(`Synth OK, cdk-nag clean, local tables match: ${outdir}`);
 
 /** Fails if two stacks would create a resource with the same fixed physical name. */
 function assertUniqueNames(dir: string) {
@@ -69,6 +70,68 @@ function assertUniqueNames(dir: string) {
         }
         seen.set(key, file);
       }
+    }
+  }
+}
+
+interface KeyElement {
+  AttributeName: string;
+  KeyType: string;
+}
+interface TableShape {
+  BillingMode?: string;
+  AttributeDefinitions?: { AttributeName: string; AttributeType: string }[];
+  KeySchema?: KeyElement[];
+  GlobalSecondaryIndexes?: {
+    IndexName: string;
+    KeySchema: KeyElement[];
+    Projection: { ProjectionType?: string; NonKeyAttributes?: string[] };
+  }[];
+  LocalSecondaryIndexes?: unknown[];
+}
+
+/** Table keys, billing and index projections, without names and in a fixed order. */
+function canonicalTable(t: TableShape): string {
+  const byName = (a: { AttributeName: string }, b: { AttributeName: string }) =>
+    a.AttributeName.localeCompare(b.AttributeName);
+  const keys = (k: KeyElement[] = []) => [...k].sort((a, b) => a.KeyType.localeCompare(b.KeyType));
+  return JSON.stringify({
+    billing: t.BillingMode ?? 'PROVISIONED',
+    attributes: [...(t.AttributeDefinitions ?? [])].sort(byName),
+    key: keys(t.KeySchema),
+    lsi: t.LocalSecondaryIndexes?.length ?? 0,
+    gsi: [...(t.GlobalSecondaryIndexes ?? [])]
+      .map((g) => ({
+        key: keys(g.KeySchema),
+        projection: g.Projection.ProjectionType ?? 'ALL',
+        include: [...(g.Projection.NonKeyAttributes ?? [])].sort(),
+      }))
+      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+  });
+}
+
+/**
+ * Fails if docker/local/dynamodb.json (the local DynamoDB tables) differs from the synthesized
+ * production tables in keys, attribute types, billing or index projections. Physical names and
+ * ordering are ignored.
+ */
+function assertLocalTablesMatch(dir: string) {
+  const localFile = path.join(import.meta.dirname, '..', '..', 'docker', 'local', 'dynamodb.json');
+  const local = (JSON.parse(readFileSync(localFile, 'utf8')) as { tables: TableShape[] }).tables
+    .map(canonicalTable)
+    .sort();
+  for (const file of readdirSync(dir).filter((f) => f.endsWith('.template.json'))) {
+    const t = JSON.parse(readFileSync(path.join(dir, file), 'utf8')) as {
+      Resources: Record<string, { Type: string; Properties?: TableShape }>;
+    };
+    const synthesized = Object.values(t.Resources)
+      .filter((r) => r.Type === 'AWS::DynamoDB::Table')
+      .map((r) => canonicalTable(r.Properties ?? {}))
+      .sort();
+    if (JSON.stringify(synthesized) !== JSON.stringify(local)) {
+      console.error(`docker/local/dynamodb.json does not match the tables in ${file}.`);
+      console.error(`Synthesized:\n${synthesized.join('\n')}\nLocal:\n${local.join('\n')}`);
+      process.exit(1);
     }
   }
 }

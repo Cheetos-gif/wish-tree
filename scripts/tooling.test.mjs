@@ -1,13 +1,14 @@
 // Tests for the Node scripts in scripts/. Each test works in its own temporary folder whose path
 // contains spaces; nothing here reads or writes the checkout.
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chunk, listGoFiles, requireCgo } from './check-go.mjs';
 import { compare, formatTypeScript, genApi } from './gen-api.mjs';
+import { fixtureEnv, localInit, NGOS_TABLE, WISHES_TABLE } from './local-init.mjs';
 import {
   findExecutable,
   MissingCommandError,
@@ -335,4 +336,73 @@ describe('check-go helpers', () => {
       (err) => err instanceof MissingCommandError && /make check/.test(err.message),
     );
   });
+});
+
+describe('local-init', () => {
+  test('builds the fixture environment from the web origin', () => {
+    const env = fixtureEnv({ LOCAL_WEB_ORIGIN: 'http://localhost:5173/', KEEP: '1' });
+    assert.equal(env.CDN_URL, 'http://localhost:5173/cdn');
+    assert.equal(env.WISHES_TABLE, WISHES_TABLE);
+    assert.equal(env.NGOS_TABLE, NGOS_TABLE);
+    assert.equal(env.KEEP, '1');
+    assert.throws(
+      () => fixtureEnv({}),
+      (err) => err instanceof ScriptError && err.exitCode === 2,
+    );
+  });
+
+  test('refuses to run outside APP_ENV=local or with an unknown command', async () => {
+    await assert.rejects(
+      localInit({ env: { LOCAL_WEB_ORIGIN: 'http://localhost:5173' } }),
+      /APP_ENV/,
+    );
+    await assert.rejects(
+      localInit({ command: 'reset', env: { APP_ENV: 'local' } }),
+      /Unknown command "reset"/,
+    );
+  });
+
+  test(
+    'hands the generated fixtures to the devserver and removes them afterwards',
+    { skip: process.platform === 'win32' && 'the fake devserver is a POSIX script' },
+    async () => {
+      const dir = await fixtureDir('local-init');
+      const record = path.join(dir, 'record.json');
+      const fake = path.join(dir, 'fake-devserver');
+      await writeFile(
+        fake,
+        `#!${process.execPath}
+const fs = require('node:fs');
+const path = require('node:path');
+const dir = process.argv.find((a) => a.startsWith('--fixtures=')).slice(11);
+fs.writeFileSync(${JSON.stringify(record)}, JSON.stringify({
+  args: process.argv.slice(2),
+  files: fs.readdirSync(dir).sort(),
+  wishes: fs.readFileSync(path.join(dir, 'wishes.json'), 'utf8'),
+}));
+`,
+      );
+      await chmod(fake, 0o755);
+      const before = (await readdir(os.tmpdir())).filter((f) =>
+        f.startsWith('wish-tree-fixtures-'),
+      );
+      await localInit({
+        command: 'seed',
+        env: {
+          ...process.env,
+          APP_ENV: 'local',
+          LOCAL_WEB_ORIGIN: 'http://127.0.0.1:15173',
+          LOCAL_DEVSERVER: fake,
+        },
+      });
+      const got = JSON.parse(await readFile(record, 'utf8'));
+      assert.equal(got.args[0], 'seed');
+      assert.equal(got.args[2], `--images=${repoPath('scripts', 'demo-images')}`);
+      assert.deepEqual(got.files, ['ngos.json', 'uploads.tsv', 'wishes.json']);
+      assert.ok(got.wishes.includes(WISHES_TABLE));
+      assert.ok(got.wishes.includes('http://127.0.0.1:15173/cdn/'));
+      const left = (await readdir(os.tmpdir())).filter((f) => f.startsWith('wish-tree-fixtures-'));
+      assert.deepEqual(left, before);
+    },
+  );
 });

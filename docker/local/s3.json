@@ -1,0 +1,9 @@
+{
+  "identities": [
+    {
+      "name": "wish-tree-local",
+      "credentials": [{ "accessKey": "local", "secretKey": "local" }],
+      "actions": ["Admin", "Read", "List", "Tagging", "Write"]
+    }
+  ]
+}
