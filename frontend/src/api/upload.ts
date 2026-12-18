@@ -1,11 +1,15 @@
 import type { UploadPurpose, UploadUrl } from '@wish-tree/shared';
 import type { ApiClient } from './client';
 import { ApiFailure, call } from './errors';
+import { PREPARED_TYPE, prepareImage, type PreparePhoto } from './imagePrep';
 
-/** Same cap as the backend's presigned POST policy (MaxUploadBytes). */
+/**
+ * Same cap as the backend's presigned POST policy (MaxUploadBytes). Checked on the picked file,
+ * so the browser never decodes a huge one, and again on the prepared JPEG that is sent.
+ */
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+/** What staff may pick. Every photo is sent as a JPEG after it is prepared. */
 export const ACCEPTED_TYPES = ['image/jpeg', 'image/png'] as const;
-type AcceptedType = (typeof ACCEPTED_TYPES)[number];
 
 export type PhotoProblem = 'wrongType' | 'tooBig';
 
@@ -52,9 +56,15 @@ interface UploadOptions {
   onProgress?: (fraction: number) => void;
   signal?: AbortSignal;
   transport?: Transport;
+  /** Decodes, orients, resizes and re-encodes the photo. Tests pass a fake. */
+  prepare?: PreparePhoto;
 }
 
-/** Gets a presigned form from the API and uploads one photo to the private bucket. */
+/**
+ * Prepares one photo in the browser (upright JPEG, no EXIF, at most 2048 px), then gets a
+ * presigned form from the API and uploads it to the private bucket. A photo that cannot be
+ * prepared throws ImagePrepError before any form is asked for.
+ */
 export async function uploadPhoto(
   api: ApiClient,
   file: File,
@@ -64,15 +74,18 @@ export async function uploadPhoto(
     onProgress = () => {},
     signal,
     transport = xhrTransport,
+    prepare = prepareImage,
   }: UploadOptions = {},
 ): Promise<UploadUrl> {
+  const photo = await prepare(file);
   const form = await call(
     api.POST('/upload-url', {
-      body: { contentType: file.type as AcceptedType, purpose, wishId },
+      // The policy pins this type, so it must be the prepared photo's, not the picked file's.
+      body: { contentType: PREPARED_TYPE, purpose, wishId },
       signal,
     }),
   ).then((r) => r.data);
-  if (file.size > form.maxBytes) throw new ApiFailure(400, 'validation_error', 'File too large');
-  await transport(form, file, onProgress, signal);
+  if (photo.size > form.maxBytes) throw new ApiFailure(400, 'validation_error', 'File too large');
+  await transport(form, photo, onProgress, signal);
   return form;
 }

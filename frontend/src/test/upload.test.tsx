@@ -1,8 +1,10 @@
 import { fireEvent, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { ImagePrepError, type PreparePhoto } from '../api/imagePrep';
 import type { Transport } from '../api/upload';
-import { photo, uploadForm } from './fixtures';
-import { makeSession, renderApp } from './render';
+import i18n from '../i18n';
+import { claimedNgoWish, photo, uploadForm } from './fixtures';
+import { expectNoAxeViolations, fakePrepare, makeSession, renderApp } from './render';
 
 const routes = () => {
   let n = 0;
@@ -30,9 +32,10 @@ describe('uploading letters', () => {
       await screen.findByRole('heading', { name: 'All letters uploaded' }),
     ).toBeInTheDocument();
     const forms = calls.filter((c) => c.path === '/upload-url');
+    // Both go up as the prepared JPEG, so the PNG asks for a JPEG form too.
     expect(forms.map((c) => c.body)).toEqual([
       { contentType: 'image/jpeg', purpose: 'letter' },
-      { contentType: 'image/png', purpose: 'letter' },
+      { contentType: 'image/jpeg', purpose: 'letter' },
     ]);
     expect(transport).toHaveBeenCalledTimes(2);
     expect(transport.mock.calls[0]?.[0]).toMatchObject({ uploadId: 'u1' });
@@ -72,5 +75,57 @@ describe('uploading letters', () => {
     expect(
       await screen.findByRole('heading', { name: 'All letters uploaded' }),
     ).toBeInTheDocument();
+  });
+
+  it('shows a damaged photo as failed, uploads nothing for it, and goes on with the rest', async () => {
+    const prepare: PreparePhoto = async (file) => {
+      if (file instanceof File && file.name === 'damaged.jpg')
+        throw new ImagePrepError('The photo could not be decoded');
+      return fakePrepare(file);
+    };
+    const transport = vi.fn<Transport>(async (_form, _file, onProgress) => onProgress(1));
+    const { user, calls } = renderApp('/ngo/upload', {
+      session: makeSession('ngo'),
+      routes: routes(),
+      transport,
+      prepare,
+    });
+    await user.upload(await screen.findByLabelText(/Choose photos/), [
+      photo('damaged.jpg'),
+      photo('letter-b.jpg'),
+    ]);
+    await user.click(screen.getByRole('button', { name: 'Upload 2 photos' }));
+
+    expect(
+      await screen.findByText(/This photo could not be read\. It may be damaged\./),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'All letters uploaded' })).toBeNull();
+    expect(calls.filter((c) => c.path === '/upload-url')).toHaveLength(1);
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Try the failed photos again' })).toBeEnabled();
+    await expectNoAxeViolations();
+
+    expect(i18n.getFixedT('hi')('errors.photoUnreadable')).toMatch(/^यह फ़ोटो पढ़ी नहीं जा सकी/);
+  });
+});
+
+describe('uploading a thank-you note', () => {
+  it('shows an error for a damaged note photo and uploads nothing', async () => {
+    const giftReceived = { ...claimedNgoWish, status: 'GiftReceived' as const };
+    const { user, calls } = renderApp(`/ngo/wishes/${giftReceived.wishId}`, {
+      session: makeSession('ngo'),
+      routes: {
+        'GET /ngo/wishes/:wishId': () => ({ data: giftReceived }),
+        'POST /upload-url': () => ({ data: uploadForm(1) }),
+      },
+      prepare: async () => {
+        throw new ImagePrepError('The photo could not be decoded');
+      },
+    });
+    await user.upload(await screen.findByLabelText(/Choose note photo/), photo('note.jpg'));
+
+    expect(await screen.findByText(/This photo could not be read/)).toBeInTheDocument();
+    expect(calls.filter((c) => c.path === '/upload-url')).toHaveLength(0);
+    await expectNoAxeViolations();
   });
 });

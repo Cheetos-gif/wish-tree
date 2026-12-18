@@ -1,4 +1,5 @@
 import type { ErrorCode, FieldError } from '@wish-tree/shared';
+import { ImagePrepError } from './imagePrep';
 
 export type FailureCode = ErrorCode | 'network' | 'not_configured';
 
@@ -57,6 +58,7 @@ export const isFailure = (e: unknown, code: FailureCode): boolean =>
 
 /** The i18n key of a friendly message for any error. */
 export function errorKey(e: unknown) {
+  if (e instanceof ImagePrepError) return 'errors.photoUnreadable' as const;
   if (!(e instanceof ApiFailure)) return 'errors.generic' as const;
   switch (e.code) {
     case 'network':

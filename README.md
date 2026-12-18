@@ -73,7 +73,7 @@ How the API behaves:
 - **Status flow.** `PendingReview` → `Open` → `Claimed` → `GiftReceived` → `Delivered`, one step at a time, or `PendingReview` → `Rejected`. Anything else is `409`. Every move is a DynamoDB conditional write on the current status, so two donors can't claim the same wish: the second gets `409`.
 - **Privacy.** Public responses are an allowlist: no original letter key, donor, NGO id, child name, school or address. NGO responses never include the original letter key or the donor either. Emails only link redacted images through CloudFront.
 - **Emails.** Sent with SES as plain text. If sending fails, the status change still stands and the response says `emailSent: false`. The donor profile is created from the token (`email`, `name`) on the first claim.
-- **Uploads.** JPEG or PNG only. `POST /upload-url` returns a presigned POST form whose policy pins the key, the content type and a 10 MB size cap, so S3 itself refuses anything else. The browser posts every form field, then the file last.
+- **Uploads.** Staff pick JPEG or PNG photos. Before upload the browser turns each photo upright from its EXIF orientation, caps the longest side at 2048 px and re-encodes it as a JPEG at quality 85, which drops all EXIF (location, device, time). A photo it cannot decode fails on screen. `POST /upload-url` returns a presigned POST form whose policy pins the key, the content type (`image/jpeg` for every prepared photo) and a 10 MB size cap, so S3 itself refuses anything else. The browser posts every form field, then the file last. Why 2048 px and quality 85, and why this is not a server-side step: issue #21.
 - **Original letters.** Only the owning NGO sees one, through `GET /ngo/wishes/{wishId}` while the wish is in review: a presigned GET link that lasts 5 minutes and is sent with `Cache-Control: no-store`. Turning a letter down deletes the original.
 - **City names.** Tidied on review and approve and in the board filter (trimmed, single spaces, each word capitalized), so `new delhi` finds `New Delhi`.
 - **Logs.** JSON logs with two-week retention. A redacting handler removes email addresses and fields such as names, letter text, addresses and tokens before anything is written. API access logs hold only request id, time, route, status and latency.
@@ -165,7 +165,7 @@ Checks:
 
 - `npm run build`: type-checks every workspace, builds the frontend.
 - `npm run lint`: ESLint + Prettier check. `npm run format` fixes formatting.
-- `npm test`: the web app tests (Vitest, Testing Library, axe-core) and the infra settings tests.
+- `npm test`: the web app tests (Vitest, Testing Library, axe-core) and the infra settings tests. The photo tests (`*.browser.test.ts`) run in a real Chromium through Playwright: run `npx playwright install chromium` in `frontend/` once, or have Google Chrome installed.
 - `npm run test:go`: `gofmt`, `go vet`, `golangci-lint` (if installed) and `go test -race ./...` for `backend/`.
 - `npm run check:generated`: fails if the generated API types are out of date with the spec.
 - `npm run synth:check -w infra`: synthesizes a `dev` and a `prod` stack with placeholder settings, no AWS account needed. Builds the Go binaries, runs cdk-nag (AwsSolutions) and fails on any unacknowledged finding or on a resource name the two stages would share.
@@ -226,4 +226,4 @@ Notes:
 | CFR4            | The default `cloudfront.net` certificate can't set a minimum TLS; needs a custom domain                                          |
 | S1 (log bucket) | The access-log bucket doesn't log itself                                                                                         |
 
-The IAM policies were not validated with IAM Access Analyzer (no AWS account access while building this), so review them before the first deploy. Uploads are capped at 10 MB by the presigned POST policy. Photos are not resized or stripped of EXIF data in the browser; the pipeline should drop metadata when it writes the redacted copy.
+The IAM policies were not validated with IAM Access Analyzer (no AWS account access while building this), so review them before the first deploy. Uploads are capped at 10 MB by the presigned POST policy. The browser strips EXIF and resizes photos, but only the web app does this: the presigned POST still accepts any JPEG or PNG up to 10 MB from anyone holding a form. If a second client ever uploads, bring back a server-side check (issue #21).

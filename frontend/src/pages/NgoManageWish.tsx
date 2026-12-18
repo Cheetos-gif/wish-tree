@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { ChangeEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useParams } from 'react-router-dom';
-import { useApi, useUploadTransport } from '../api/ApiProvider';
+import { useApi, usePhotoPrep, useUploadTransport } from '../api/ApiProvider';
 import { errorKey, isFailure } from '../api/errors';
 import { useNgoWish, useUpdateStatus } from '../api/hooks';
 import { ACCEPTED_TYPES, checkPhoto, uploadPhoto } from '../api/upload';
@@ -37,6 +37,7 @@ export default function NgoManageWish() {
   const { t, i18n } = useTranslation();
   const api = useApi();
   const transport = useUploadTransport();
+  const prepare = usePhotoPrep();
   const q = useNgoWish(wishId);
   const update = useUpdateStatus(wishId);
   const [notePath, setNotePath] = useState<string | null>(() => readNote(wishId));
@@ -66,6 +67,7 @@ export default function NgoManageWish() {
         purpose: 'thankYou',
         wishId,
         transport,
+        prepare,
         onProgress: setProgress,
       });
       setNotePath(form.thankYouNotePath ?? null);
