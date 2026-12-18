@@ -10,6 +10,7 @@ import { chunk, listGoFiles, requireCgo } from './check-go.mjs';
 import { scanDist } from './check-bundle.mjs';
 import { compare, formatTypeScript, genApi } from './gen-api.mjs';
 import { fixtureEnv, localInit, NGOS_TABLE, WISHES_TABLE } from './local-init.mjs';
+import { COMMANDS, doctor, local, parseVersion, PROJECT, versionAtLeast } from './local.mjs';
 import {
   findExecutable,
   MissingCommandError,
@@ -421,5 +422,93 @@ describe('check-bundle', () => {
 
   test('a missing build names what to run', () => {
     assert.throws(() => scanDist(path.join(tmp, 'no-dist')), /pnpm build/);
+  });
+});
+
+describe('local stack commands', () => {
+  /** A runner that records calls and answers docker version/compose version. */
+  function fakeRunner({ engine = 0, compose = '2.24.0', composeCode = 0 } = {}) {
+    const calls = [];
+    const runner = async (command, args, options = {}) => {
+      calls.push({ command, args: [...args] });
+      if (args[0] === 'version') return { code: engine, stdout: '29.1.0\n', stderr: '' };
+      if (args[1] === 'version') return { code: composeCode, stdout: `${compose}\n`, stderr: '' };
+      assert.equal(options.allowFailure, undefined);
+      return { code: 0, stdout: '', stderr: '' };
+    };
+    return { calls, runner };
+  }
+  const quiet = { log() {} };
+
+  test('parses and compares Compose versions', () => {
+    assert.deepEqual(parseVersion('v2.24.0'), [2, 24, 0]);
+    assert.deepEqual(parseVersion('2.24.0-desktop.1'), [2, 24, 0]);
+    assert.deepEqual(parseVersion('5.8'), [5, 8, 0]);
+    assert.equal(parseVersion('unknown'), null);
+    for (const ok of ['2.24.0', '2.24.1', '2.30.3', 'v2.24.0-desktop.1', '3.0.0', '5.8.1']) {
+      assert.ok(versionAtLeast(ok, '2.24.0'), ok);
+    }
+    for (const old of ['2.23.9', '2.3.0', '1.29.2', '', 'none']) {
+      assert.ok(!versionAtLeast(old, '2.24.0'), old);
+    }
+  });
+
+  test('dispatches each command to docker compose as an argument array', async () => {
+    for (const [name, args] of Object.entries(COMMANDS)) {
+      const { calls, runner } = fakeRunner();
+      await local(name, { runner, log: quiet });
+      assert.deepEqual(calls, [{ command: 'docker', args }]);
+      assert.deepEqual(args.slice(0, 3), ['compose', '--project-name', PROJECT]);
+    }
+    assert.deepEqual(COMMANDS.up.slice(3), ['up', '--build', '--detach', '--wait', 'web', 'api']);
+    assert.deepEqual(COMMANDS.seed.slice(-3), ['node', 'scripts/local-init.mjs', 'seed']);
+  });
+
+  test('rejects an unknown command without running docker', async () => {
+    const { calls, runner } = fakeRunner();
+    await assert.rejects(local('deploy', { runner, log: quiet }), (err) => {
+      assert.ok(err instanceof ScriptError);
+      assert.equal(err.exitCode, 2);
+      assert.match(err.message, /dev, up, down, seed, doctor/);
+      return true;
+    });
+    assert.deepEqual(calls, []);
+  });
+
+  test('doctor checks the daemon, the Compose version and the Compose file', async () => {
+    const ok = fakeRunner({ compose: '2.24.0' });
+    await doctor({ runner: ok.runner, log: quiet });
+    assert.deepEqual(ok.calls.at(-1).args, [
+      'compose',
+      '--project-name',
+      PROJECT,
+      'config',
+      '--quiet',
+    ]);
+
+    const old = fakeRunner({ compose: '2.23.3' });
+    await assert.rejects(doctor({ runner: old.runner, log: quiet }), /2\.24\.0 or newer.*2\.23\.3/);
+    assert.equal(old.calls.length, 2);
+
+    const down = fakeRunner({ engine: 1 });
+    await assert.rejects(doctor({ runner: down.runner, log: quiet }), /daemon is not reachable/);
+    assert.equal(down.calls.length, 1);
+
+    const missing = fakeRunner({ composeCode: 1 });
+    await assert.rejects(doctor({ runner: missing.runner, log: quiet }), /found none/);
+  });
+
+  test('a missing docker names what to install', async () => {
+    const env = {
+      ...process.env,
+      PATH: path.join(tmp, 'empty bin'),
+      Path: path.join(tmp, 'empty bin'),
+    };
+    await assert.rejects(
+      local('down', {
+        runner: (command, args, options) => run(command, args, { ...options, env }),
+      }),
+      (err) => err instanceof MissingCommandError && /Docker Desktop/.test(err.message),
+    );
   });
 });
