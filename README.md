@@ -124,7 +124,7 @@ How it is built:
 | `frontend/`                                              | React web app (see Web app); tests in `src/test`                                               |
 | `openapi/`                                               | `openapi.yaml`, the API contract                                                               |
 | `backend/`                                               | Go module: `cmd/<handler>` per Lambda, `internal/` packages; `src/handlers/pipeline.ts` (Node) |
-| `scripts/`                                               | `gen-api.sh`, `check-generated.sh`, `check-go.sh`, `seed-demo.sh` (demo data)                  |
+| `scripts/`                                               | `gen-api.mjs`, `check-go.mjs`, `local*.mjs` (Node), `seed-demo.sh` (AWS demo data, Bash)       |
 | `infra/`                                                 | AWS CDK app (`bin/`), the stack, settings and security headers (`lib/`)                        |
 | `amplify.yml`                                            | Amplify Hosting build for the monorepo                                                         |
 | `eslint.config.mjs`, `.prettierrc`, `tsconfig.base.json` | shared tooling config                                                                          |
@@ -149,34 +149,31 @@ Issues carry a severity label (`P0-blocker` to `P3-low`) and one `area:` label, 
 
 ## Local setup
 
-Prereqs: Node 20+ (`.nvmrc`), npm 10+, Git, Go 1.26+ (backend). Optional: [golangci-lint](https://golangci-lint.run) v2. For deploying: AWS CLI with a configured profile. CDK builds the Go Lambdas with your local Go; without Go it falls back to Docker.
+Prereqs: Node 22.13+ (`.nvmrc` pins 22.24.0), pnpm 11.28.6 (`corepack enable` or `npm install -g pnpm@11.28.6`), Git, Go 1.26+ (backend) with a C compiler for the race tests. Optional: [golangci-lint](https://golangci-lint.run) v2.14.0. For deploying: AWS CLI with a configured profile. CDK builds the Go Lambdas with your local Go; without Go it falls back to Docker.
 
 ```bash
 git clone https://github.com/Cheetos-gif/wish-tree.git
 cd wish-tree
-npm install
-cp .env.example .env        # fill in values; never commit .env
-npm run dev                 # frontend at http://localhost:5173
+pnpm install --frozen-lockfile
 ```
 
-Without the `VITE_*` values the app still opens: pages say the app is not connected to a server yet, and sign-in fails with a general error. Fill them from the stack outputs to use a deployed stack.
+Checks (the root `pnpm-lock.yaml` is the only lockfile):
 
-Checks:
+- `pnpm build`: type-checks every workspace, builds the frontend.
+- `pnpm lint`: ESLint + Prettier check. `pnpm format` fixes formatting.
+- `pnpm test`: the web app tests (Vitest, Testing Library, axe-core) and the infra settings tests. The photo tests (`*.browser.test.ts`) run in a real Chromium through Playwright: run `pnpm --filter @wish-tree/frontend exec playwright install chromium` once, or have Google Chrome installed.
+- `pnpm test:tooling`: tests for the Node scripts in `scripts/`.
+- `pnpm test:go`: `gofmt`, `go vet`, `golangci-lint` (if installed) and `go test -race ./...` for `backend/`. Without a C compiler it fails and points to `make check`.
+- `pnpm check:generated`: fails if the generated API types are out of date with the spec. It generates into a temporary folder and never changes your checkout.
+- `pnpm --filter @wish-tree/infra synth:check`: synthesizes a `dev` and a `prod` stack with placeholder settings, no AWS account needed. Builds the Go binaries, runs cdk-nag (AwsSolutions) and fails on any unacknowledged finding or on a resource name the two stages would share.
+- `pnpm check`: build, lint, tests, tooling tests, Go checks and the generated-types check together.
 
-- `npm run build`: type-checks every workspace, builds the frontend.
-- `npm run lint`: ESLint + Prettier check. `npm run format` fixes formatting.
-- `npm test`: the web app tests (Vitest, Testing Library, axe-core) and the infra settings tests. The photo tests (`*.browser.test.ts`) run in a real Chromium through Playwright: run `npx playwright install chromium` in `frontend/` once, or have Google Chrome installed.
-- `npm run test:go`: `gofmt`, `go vet`, `golangci-lint` (if installed) and `go test -race ./...` for `backend/`.
-- `npm run check:generated`: fails if the generated API types are out of date with the spec.
-- `npm run synth:check -w infra`: synthesizes a `dev` and a `prod` stack with placeholder settings, no AWS account needed. Builds the Go binaries, runs cdk-nag (AwsSolutions) and fails on any unacknowledged finding or on a resource name the two stages would share.
-- `npm run check`: build, lint, tests, Go checks and the generated-types check together.
-
-CI (`.github/workflows/check.yml`) runs `npm run check` and `synth:check` on every pull request, with Node 22 and the Go version from `backend/go.mod`. It has no AWS credentials.
+CI (`.github/workflows/check.yml`) runs `pnpm check` and `synth:check` on every pull request, with Node from `.nvmrc` and Go 1.26.4. It has no AWS credentials.
 
 ### Changing the API
 
 1. Edit `openapi/openapi.yaml`. Keep to OpenAPI 3.0 features (API Gateway imports 3.0; CDK relabels the file and adds the AWS integrations in `infra/lib/api-definition.ts`).
-2. `npm run gen:api` regenerates `backend/internal/api/api.gen.go` (oapi-codegen, types only) and `shared/src/api/openapi.gen.ts` (openapi-typescript). Commit both.
+2. `pnpm gen:api` regenerates `backend/internal/api/api.gen.go` (oapi-codegen, types only) and `shared/src/api/openapi.gen.ts` (openapi-typescript). Commit both.
 3. A new route needs a handler in `backend/cmd/<operationId>/main.go` and an entry in `apiFunctions` in the stack; synth fails if the two don't match.
 4. `WishStatus` in `shared/src/status.ts` must keep the same values as the spec enum; the shared build fails otherwise.
 
@@ -192,8 +189,8 @@ One person deploys the shared dev stack; everyone else points their `.env` at it
    - `BEDROCK_MODEL_ID` and `BEDROCK_REGION` (default: the stack region). An id that starts with `apac.`, `us.`, `eu.` or `global.` is a cross-region inference profile; the stack then allows the profile and its model in any region of that geography. `apac.` keeps letters in Asia Pacific.
    - `FRONTEND_ORIGIN`: exactly one origin (no list, no `*`). It is the only origin API CORS and the letters bucket CORS allow, so local dev and the Amplify site can't both work against one deploy.
    - `AMPLIFY_BRANCH` (default `main`).
-3. Once per account and region: `npm run bootstrap -w infra`.
-4. `npm run deploy`. Approve the IAM changes.
+3. Once per account and region: `pnpm --filter @wish-tree/infra bootstrap`.
+4. `pnpm run deploy`. Approve the IAM changes.
 5. Confirm the emails AWS sends: the SES sender verification and the Budgets subscription.
 6. Email (SES). New accounts are in the SES sandbox: mail only goes to verified addresses. Either verify each demo donor address (SES console → Identities → Create identity → Email address, then click the link) and list them in `SES_SANDBOX_RECIPIENTS` so the Lambdas may send to them, or request production access (SES console → Account dashboard → Request production access). Lambdas may send only from `SES_SENDER_EMAIL`.
 7. Bedrock: in the Bedrock console (region `BEDROCK_REGION`) → Model access, enable the model behind `BEDROCK_MODEL_ID`.

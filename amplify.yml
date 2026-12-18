@@ -1,6 +1,7 @@
-# Amplify Hosting build for the npm-workspaces monorepo. The web app is in frontend/, but
+# Amplify Hosting build for the pnpm-workspace monorepo. The web app is in frontend/, but
 # it needs the root lockfile and the shared workspace, so install and build from the root.
 # infra/lib/wish-tree-stack.ts passes this same file to the Amplify app as its buildSpec.
+# npm installs the pinned pnpm once; every project install and build then uses pnpm.
 version: 1
 applications:
   - appRoot: frontend
@@ -8,14 +9,15 @@ applications:
       phases:
         preBuild:
           commands:
-            - cd "$CODEBUILD_SRC_DIR" && npm ci --cache "$CODEBUILD_SRC_DIR/frontend/.npm" --prefer-offline
+            - cd "$CODEBUILD_SRC_DIR" && npm install -g pnpm@11.28.6
+            - cd "$CODEBUILD_SRC_DIR" && pnpm install --frozen-lockfile --prefer-offline --store-dir "$CODEBUILD_SRC_DIR/frontend/.pnpm-store"
         build:
           commands:
-            - cd "$CODEBUILD_SRC_DIR" && npm run build -w shared && npm run build -w frontend
+            - cd "$CODEBUILD_SRC_DIR" && pnpm --filter @wish-tree/shared run build && pnpm --filter @wish-tree/frontend run build
       artifacts:
         baseDirectory: dist
         files:
           - '**/*'
       cache:
         paths:
-          - .npm/**/*
+          - .pnpm-store/**/*

@@ -6,11 +6,13 @@
 //     node scripts/demo-wishes.mjs <outDir>
 //
 // Writes <outDir>/ngos.json, <outDir>/wishes.json and <outDir>/uploads.tsv
-// (bucket kind, local file, key). Called by scripts/seed-demo.sh.
+// (bucket kind, local file, key). Called by scripts/seed-demo.sh (AWS) and scripts/local-init.mjs
+// (the offline Compose stack).
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const here = path.dirname(new URL(import.meta.url).pathname);
+const here = path.dirname(fileURLToPath(import.meta.url));
 const env = (name) => {
   const v = process.env[name];
   if (!v) throw new Error(`Set ${name}`);

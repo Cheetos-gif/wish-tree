@@ -105,8 +105,8 @@ async function launch(): Promise<Browser> {
       return await chromium.launch({ channel: 'chrome' });
     } catch {
       throw new Error(
-        'No browser for the image tests. Run `npx playwright install chromium` in frontend/, ' +
-          'or install Google Chrome.',
+        'No browser for the image tests. Run `pnpm --filter @wish-tree/frontend exec playwright ' +
+          'install chromium` from the repository root, or install Google Chrome.',
         { cause: bundled },
       );
     }
