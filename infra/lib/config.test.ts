@@ -8,6 +8,7 @@ const base = {
   BUDGET_ALERT_EMAIL: 'budget@example.com',
   BEDROCK_MODEL_ID: 'anthropic.claude-3-haiku-20240307-v1:0',
 };
+const apac = 'apac.anthropic.m-v1:0';
 
 describe('readConfig', () => {
   it('defaults to stage dev in ap-south-1, with Bedrock in the same region', () => {
@@ -53,9 +54,56 @@ describe('readConfig', () => {
     ['two origins', { ...base, FRONTEND_ORIGIN: 'https://a.com,https://b.com' }, /ORIGIN/],
     ['wildcard origin', { ...base, FRONTEND_ORIGIN: '*' }, /ORIGIN/],
     ['zero concurrency', { ...base, PIPELINE_RESERVED_CONCURRENCY: '0' }, /CONCURRENCY/],
+    [
+      'apac. profile in us-east-1',
+      { ...base, BEDROCK_MODEL_ID: apac, WISH_TREE_REGION: 'us-east-1' },
+      /apac\. inference profile.*us-east-1/,
+    ],
+    [
+      'us. profile in eu-west-1',
+      { ...base, BEDROCK_MODEL_ID: 'us.anthropic.m-v1:0', BEDROCK_REGION: 'eu-west-1' },
+      /us\./,
+    ],
+    [
+      'us. profile in GovCloud',
+      { ...base, BEDROCK_MODEL_ID: 'us.anthropic.m-v1:0', BEDROCK_REGION: 'us-gov-west-1' },
+      /us\./,
+    ],
+    ['eu. profile in ap-south-1', { ...base, BEDROCK_MODEL_ID: 'eu.anthropic.m-v1:0' }, /eu\./],
+    ['jp. profile in ap-south-1', { ...base, BEDROCK_MODEL_ID: 'jp.anthropic.m-v1:0' }, /jp\./],
   ] as const) {
     it(`rejects ${name}`, () => {
       assert.throws(() => readConfig(env), message);
+    });
+  }
+
+  for (const [name, env] of [
+    ['apac. profile in the default region', { ...base, BEDROCK_MODEL_ID: apac }],
+    [
+      'apac. profile called from Asia Pacific for a US stack',
+      {
+        ...base,
+        BEDROCK_MODEL_ID: apac,
+        WISH_TREE_REGION: 'us-east-1',
+        BEDROCK_REGION: 'ap-southeast-1',
+      },
+    ],
+    [
+      'us. profile in ca-central-1',
+      { ...base, BEDROCK_MODEL_ID: 'us.anthropic.m-v1:0', BEDROCK_REGION: 'ca-central-1' },
+    ],
+    [
+      'us-gov. profile in GovCloud',
+      { ...base, BEDROCK_MODEL_ID: 'us-gov.anthropic.m-v1:0', BEDROCK_REGION: 'us-gov-west-1' },
+    ],
+    [
+      'global. profile anywhere',
+      { ...base, BEDROCK_MODEL_ID: 'global.anthropic.m-v1:0', BEDROCK_REGION: 'sa-east-1' },
+    ],
+    ['plain model id anywhere', { ...base, BEDROCK_REGION: 'eu-west-1' }],
+  ] as const) {
+    it(`accepts ${name}`, () => {
+      assert.doesNotThrow(() => readConfig(env));
     });
   }
 });

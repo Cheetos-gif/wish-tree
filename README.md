@@ -58,7 +58,7 @@ API routes (full contract, schemas and errors in `openapi/openapi.yaml`):
 | GET    | `/ngo/wishes`              | ngo   | `listNgoWishes` | The caller's NGO wishes, optional `status`, paged (review queue, dashboard)      |
 | GET    | `/ngo/wishes/{wishId}`     | ngo   | `getNgoWish`    | One wish for review, with a 5-minute link to the original letter while in review |
 | GET    | `/ngo/profile`             | ngo   | `getNgoProfile` | The caller's NGO name, city and drop-off address. `404` until set                |
-| PUT    | `/ngo/profile`             | ngo   | `putNgoProfile` | Set them. A new address is emailed to donors of `Claimed` wishes (up to 50)      |
+| PUT    | `/ngo/profile`             | ngo   | `putNgoProfile` | Set them. A new address is queued (SQS) for email to donors of `Claimed` wishes  |
 | PUT    | `/wishes/{wishId}/review`  | ngo   | `reviewWish`    | Edit wish text, city, age, gift idea or price while `PendingReview`              |
 | POST   | `/wishes/{wishId}/approve` | ngo   | `approveWish`   | `PendingReview` → `Open`                                                         |
 | POST   | `/wishes/{wishId}/reject`  | ngo   | `rejectWish`    | `PendingReview` → `Rejected` with a reason. Deletes the original letter          |

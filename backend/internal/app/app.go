@@ -12,6 +12,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/sesv2"
+	"github.com/aws/aws-sdk-go-v2/service/sqs"
 
 	"github.com/Cheetos-gif/wish-tree/backend/internal/config"
 	"github.com/Cheetos-gif/wish-tree/backend/internal/handler"
@@ -52,6 +53,7 @@ func New(ctx context.Context, log *slog.Logger) (*handler.API, error) {
 		cfg.CDNURL,
 		wish.WithLogger(log),
 		wish.WithLetters(store.NewLetters(s3Client, presign, cfg.LettersBucket)),
+		wish.WithDropOffQueue(store.NewDropOffQueue(sqs.NewFromConfig(awsCfg), cfg.DropOffQueue)),
 	)
 	return handler.New(handler.Deps{
 		Wishes:        svc,

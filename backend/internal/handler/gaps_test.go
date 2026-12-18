@@ -1,12 +1,16 @@
 package handler_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/aws/aws-lambda-go/events"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 
@@ -15,24 +19,46 @@ import (
 )
 
 func TestRejectWishDeletesLetterAndHidesIt(t *testing.T) {
+	const redactedKey = "wishes/w1.jpg"
 	tests := []struct {
-		name      string
-		deleteErr error
+		name        string
+		imageURL    string
+		deleteErr   error
+		wantRemoved []string // keys deleted from the redacted bucket
 	}{
-		{"letter deleted", nil},
-		{"delete fails, rejection stands", errors.New("s3 down")},
+		{"letter and redacted image deleted", cdn + "/" + redactedKey, nil, []string{redactedKey}},
+		{"delete fails, rejection stands", cdn + "/" + redactedKey, errors.New("s3 down"), nil},
+		{"image on another host is left alone", "https://elsewhere.example.net/" + redactedKey, nil, nil},
+		{"lookalike host is left alone", cdn + ".evil.example/" + redactedKey, nil, nil},
+		{"no redacted image", "", nil, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newEnv(t)
 			e.letters.deleteErr = tt.deleteErr
-			e.seedWish("w1", wish.PendingReview)
+			e.s3.deleteErr = tt.deleteErr
+			e.seedWish("w1", wish.PendingReview, func(item map[string]any) {
+				if tt.imageURL == "" {
+					delete(item, "redactedImageUrl")
+				} else {
+					item["redactedImageUrl"] = tt.imageURL
+				}
+			})
 			res := call(t, e.api.RejectWish, with(ngoReq(ngoA), "w1", `{"reason":"notAWish"}`))
 			if res.StatusCode != http.StatusOK || !strings.Contains(res.Body, `"rejectReason":"notAWish"`) {
 				t.Fatalf("reject: %d %s", res.StatusCode, res.Body)
 			}
 			if tt.deleteErr == nil && (len(e.letters.deleted) != 1 || e.letters.deleted[0] != secretKey) {
 				t.Errorf("deleted = %v", e.letters.deleted)
+			}
+			if !reflect.DeepEqual(e.s3.deleted, tt.wantRemoved) {
+				t.Errorf("redacted deleted = %v, want %v", e.s3.deleted, tt.wantRemoved)
+			}
+			if _, ok := e.db.item("Wishes", "w1")["redactedImageUrl"]; ok {
+				t.Error("rejected wish still has redactedImageUrl")
+			}
+			if strings.Contains(res.Body, "redactedImageUrl") {
+				t.Error("response still carries redactedImageUrl")
 			}
 			if strings.Contains(res.Body, secretKey) {
 				t.Error("response leaks the letter key")
@@ -195,7 +221,35 @@ func TestGetMyWish(t *testing.T) {
 	}
 }
 
-func TestSaveProfileEmailsDonorsOfClaimedWishes(t *testing.T) {
+// runDropOffWorker feeds every queued message to the worker, as SQS would.
+func (e *env) runDropOffWorker(t *testing.T) events.SQSEventResponse {
+	t.Helper()
+	var ev events.SQSEvent
+	for i, body := range e.sqs.queued() {
+		ev.Records = append(ev.Records, events.SQSMessage{MessageId: fmt.Sprintf("m%d", i), Body: body})
+	}
+	res, err := e.api.SendDropOffEmails(context.Background(), ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+func notifiedDonors(t *testing.T, res events.APIGatewayProxyResponse) int {
+	t.Helper()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d (%s)", res.StatusCode, res.Body)
+	}
+	var out struct {
+		NotifiedDonors int `json:"notifiedDonors"`
+	}
+	if err := json.Unmarshal([]byte(res.Body), &out); err != nil {
+		t.Fatal(err)
+	}
+	return out.NotifiedDonors
+}
+
+func TestSaveProfileQueuesDropOffEmails(t *testing.T) {
 	tests := []struct {
 		name       string
 		oldAddress string // empty: no address yet
@@ -223,17 +277,22 @@ func TestSaveProfileEmailsDonorsOfClaimedWishes(t *testing.T) {
 			}
 			body := `{"name":"Hope Home","city":"Siliguri","address":"` + tt.newAddress + `"}`
 			res := call(t, e.api.PutNGOProfile, with(ngoReq(ngoA), "", body))
-			if res.StatusCode != http.StatusOK {
-				t.Fatalf("status = %d (%s)", res.StatusCode, res.Body)
+			if got := notifiedDonors(t, res); got != tt.wantEmails || len(e.sqs.queued()) != tt.wantEmails {
+				t.Fatalf("notified %d, queued %d, want %d", got, len(e.sqs.queued()), tt.wantEmails)
 			}
-			var out struct {
-				NotifiedDonors int `json:"notifiedDonors"`
+			if e.ses.count() != 0 {
+				t.Fatal("the save sent email itself; the worker should")
 			}
-			if err := json.Unmarshal([]byte(res.Body), &out); err != nil {
-				t.Fatal(err)
+			for _, body := range e.sqs.queued() {
+				if strings.Contains(body, donorEmail) || strings.Contains(body, tt.newAddress) {
+					t.Errorf("queue message holds personal data: %s", body)
+				}
 			}
-			if out.NotifiedDonors != tt.wantEmails || e.ses.count() != tt.wantEmails {
-				t.Fatalf("notified %d, sent %d, want %d", out.NotifiedDonors, e.ses.count(), tt.wantEmails)
+			if res := e.runDropOffWorker(t); len(res.BatchItemFailures) != 0 {
+				t.Fatalf("worker failures: %v", res.BatchItemFailures)
+			}
+			if e.ses.count() != tt.wantEmails {
+				t.Fatalf("worker sent %d, want %d", e.ses.count(), tt.wantEmails)
 			}
 			if tt.wantEmails > 0 {
 				text := e.ses.lastText()
@@ -245,12 +304,129 @@ func TestSaveProfileEmailsDonorsOfClaimedWishes(t *testing.T) {
 	}
 }
 
-func TestSaveProfileEmailFailureKeepsSave(t *testing.T) {
+// pagedQuery answers like DynamoDB: Limit items per call, resuming after ExclusiveStartKey.
+func pagedQuery(items []map[string]types.AttributeValue) func(*dynamodb.QueryInput) (*dynamodb.QueryOutput, error) {
+	return func(in *dynamodb.QueryInput) (*dynamodb.QueryOutput, error) {
+		start := 0
+		if k, ok := in.ExclusiveStartKey["wishId"].(*types.AttributeValueMemberS); ok {
+			for i, it := range items {
+				if it["wishId"].(*types.AttributeValueMemberS).Value == k.Value {
+					start = i + 1
+				}
+			}
+		}
+		end := min(start+int(*in.Limit), len(items))
+		out := &dynamodb.QueryOutput{Items: items[start:end]}
+		if end < len(items) {
+			last := items[end-1]
+			out.LastEvaluatedKey = map[string]types.AttributeValue{"wishId": last["wishId"], "ngoId": last["ngoId"], "status": last["status"]}
+		}
+		return out, nil
+	}
+}
+
+func TestSaveProfileQueuesEveryClaimedWish(t *testing.T) {
+	const claimed = 120 // more than two pages of 50
 	e := newEnv(t)
 	e.db.put("NGOs", wish.NGO{NGOID: ngoA, Name: "Hope Home", City: "Siliguri"})
-	e.db.queryFn = func(*dynamodb.QueryInput) (*dynamodb.QueryOutput, error) { return nil, errors.New("throttled") }
+	e.db.put("Donors", wish.Donor{DonorID: donorSub, Name: "Asha", Email: donorEmail})
+	items := make([]map[string]types.AttributeValue, claimed)
+	for i := range items {
+		id := fmt.Sprintf("w%03d", i)
+		e.seedWish(id, wish.Claimed, withDonor)
+		items[i] = e.db.item("Wishes", id)
+	}
+	e.db.queryFn = pagedQuery(items)
 	res := call(t, e.api.PutNGOProfile, with(ngoReq(ngoA), "", `{"name":"Hope Home","city":"Siliguri","address":"5 New Road"}`))
-	if res.StatusCode != http.StatusOK || !strings.Contains(res.Body, `"notifiedDonors":0`) {
-		t.Fatalf("status = %d (%s)", res.StatusCode, res.Body)
+	if got := notifiedDonors(t, res); got != claimed {
+		t.Fatalf("notifiedDonors = %d, want %d", got, claimed)
+	}
+	wishes := map[string]bool{}
+	for _, body := range e.sqs.queued() {
+		var job wish.DropOffJob
+		if err := json.Unmarshal([]byte(body), &job); err != nil || job.NGOID != ngoA {
+			t.Fatalf("message %s: %v", body, err)
+		}
+		wishes[job.WishID] = true
+	}
+	if len(wishes) != claimed {
+		t.Fatalf("queued %d distinct wishes, want %d", len(wishes), claimed)
+	}
+	if res := e.runDropOffWorker(t); len(res.BatchItemFailures) != 0 || e.ses.count() != claimed {
+		t.Fatalf("worker sent %d with failures %v", e.ses.count(), res.BatchItemFailures)
+	}
+}
+
+func TestSaveProfileQueueFailureKeepsSave(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup func(*env)
+	}{
+		{"query fails", func(e *env) {
+			e.db.queryFn = func(*dynamodb.QueryInput) (*dynamodb.QueryOutput, error) { return nil, errors.New("throttled") }
+		}},
+		{"queue call fails", func(e *env) { e.sqs.err = errors.New("sqs down") }},
+		{"queue rejects every message", func(e *env) { e.sqs.rejectAll = true }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.db.put("NGOs", wish.NGO{NGOID: ngoA, Name: "Hope Home", City: "Siliguri"})
+			e.seedWish("w1", wish.Claimed, withDonor)
+			e.db.queryFn = pagedQuery([]map[string]types.AttributeValue{e.db.item("Wishes", "w1")})
+			tt.setup(e)
+			res := call(t, e.api.PutNGOProfile, with(ngoReq(ngoA), "", `{"name":"Hope Home","city":"Siliguri","address":"5 New Road"}`))
+			if got := notifiedDonors(t, res); got != 0 {
+				t.Errorf("notifiedDonors = %d, want 0", got)
+			}
+			if a, ok := e.db.item("NGOs", ngoA)["address"].(*types.AttributeValueMemberS); !ok || a.Value != "5 New Road" {
+				t.Errorf("address not saved: %v", e.db.item("NGOs", ngoA)["address"])
+			}
+		})
+	}
+}
+
+func TestSendDropOffEmails(t *testing.T) {
+	const job = `{"ngoId":"ngo-a","wishId":"w1"}`
+	tests := []struct {
+		name       string
+		body       string
+		setup      func(*env)
+		wantEmail  bool
+		wantFailed bool // reported back to SQS for a retry
+	}{
+		{"claimed wish", job, nil, true, false},
+		{"gift already received", job, func(e *env) { e.seedWish("w1", wish.GiftReceived, withDonor) }, false, false},
+		{"wish of another NGO", `{"ngoId":"ngo-b","wishId":"w1"}`, nil, false, false},
+		{"wish gone", `{"ngoId":"ngo-a","wishId":"w9"}`, nil, false, false},
+		{"donor gone", job, func(e *env) { delete(e.db.tables["Donors"], donorSub) }, false, false},
+		{"NGO has no address", job, func(e *env) { e.db.put("NGOs", wish.NGO{NGOID: ngoA, Name: "Hope Home"}) }, false, false},
+		{"SES fails", job, func(e *env) { e.ses.err = errors.New("throttled") }, false, true},
+		{"DynamoDB fails", job, func(e *env) { e.db.getErr = errors.New("throttled") }, false, true},
+		{"unreadable message", `{`, nil, false, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.db.put("Donors", wish.Donor{DonorID: donorSub, Name: "Asha", Email: donorEmail})
+			e.seedWish("w1", wish.Claimed, withDonor)
+			if tt.setup != nil {
+				tt.setup(e)
+			}
+			res, err := e.api.SendDropOffEmails(context.Background(), events.SQSEvent{Records: []events.SQSMessage{{MessageId: "m1", Body: tt.body}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			failed := len(res.BatchItemFailures) == 1 && res.BatchItemFailures[0].ItemIdentifier == "m1"
+			if failed != tt.wantFailed || len(res.BatchItemFailures) > 1 {
+				t.Errorf("failures = %v, want failed %v", res.BatchItemFailures, tt.wantFailed)
+			}
+			if sent := e.ses.count() == 1; sent != tt.wantEmail {
+				t.Fatalf("emails sent = %d, want email %v", e.ses.count(), tt.wantEmail)
+			}
+			if tt.wantEmail && !strings.Contains(e.ses.lastText(), "1 Hill Road, Siliguri") {
+				t.Errorf("email %q", e.ses.lastText())
+			}
+		})
 	}
 }

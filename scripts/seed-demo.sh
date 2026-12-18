@@ -11,12 +11,21 @@
 #       removes them from donor. They must sign out and in again for a new ID token.
 #
 # Reads table, bucket and pool names from the WishTree-$STAGE stack outputs. Uses your AWS CLI
-# profile. Region: WISH_TREE_REGION (default ap-south-1). Nothing here runs in CI.
+# profile. Region: WISH_TREE_REGION (default ap-south-1). STAGE and WISH_TREE_REGION come from
+# the shell, else from .env, like the CDK app. Nothing here runs in CI.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-stage="${STAGE:-dev}"
-region="${WISH_TREE_REGION:-ap-south-1}"
+# Last NAME=value in .env, without quotes or a CR. Read as text, never sourced.
+env_file_value() {
+  [ -f .env ] || return 0
+  sed -n "s/^$1=//p" .env | tail -n 1 | tr -d '\r' | sed -e 's/^["'\'']//' -e 's/["'\'']$//'
+}
+
+stage="${STAGE:-$(env_file_value STAGE)}"
+stage="${stage:-dev}"
+region="${WISH_TREE_REGION:-$(env_file_value WISH_TREE_REGION)}"
+region="${region:-ap-south-1}"
 stack="WishTree-$stage"
 
 output() {

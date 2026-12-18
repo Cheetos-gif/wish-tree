@@ -22,6 +22,7 @@ import {
   aws_logs as logs,
   aws_s3 as s3,
   aws_ses as ses,
+  aws_sqs as sqs,
 } from 'aws-cdk-lib';
 import { GoFunction } from '@aws-cdk/aws-lambda-go-alpha';
 import type { Construct } from 'constructs';
@@ -288,6 +289,21 @@ export class WishTreeStack extends Stack {
       identity: ses.Identity.email(props.sesSenderEmail),
     });
 
+    // ---------- Queue: drop-off address emails ----------
+    // A profile save queues one message per Claimed wish (ids only); a worker sends the
+    // emails, so the save never waits on SES. After 5 failed tries a message goes to the DLQ.
+    const dropOffDlq = new sqs.Queue(this, 'DropOffDlq', {
+      retentionPeriod: Duration.days(14),
+      encryption: sqs.QueueEncryption.SQS_MANAGED,
+      enforceSSL: true,
+    });
+    const dropOffQueue = new sqs.Queue(this, 'DropOffQueue', {
+      visibilityTimeout: Duration.seconds(90), // AWS advice: 6x the worker's 15 s timeout
+      encryption: sqs.QueueEncryption.SQS_MANAGED,
+      enforceSSL: true,
+      deadLetterQueue: { queue: dropOffDlq, maxReceiveCount: 5 },
+    });
+
     // ---------- Lambdas ----------
     const commonEnv = {
       WISHES_TABLE: wishesTable.tableName,
@@ -297,6 +313,7 @@ export class WishTreeStack extends Stack {
       REDACTED_BUCKET: redactedBucket.bucketName,
       CDN_URL: `https://${distribution.distributionDomainName}`,
       SES_SENDER_EMAIL: props.sesSenderEmail,
+      DROP_OFF_QUEUE_URL: dropOffQueue.queueUrl,
     };
     // API handlers: Go on provided.al2023 / arm64, one binary per backend/cmd/<operationId>.
     const goFn = (name: string, operationId: string) =>
@@ -327,6 +344,14 @@ export class WishTreeStack extends Stack {
     const getNgoWishFn = goFn('GetNgoWishFn', 'getNgoWish');
     const listMyWishesFn = goFn('ListMyWishesFn', 'listMyWishes');
     const getMyWishFn = goFn('GetMyWishFn', 'getMyWish');
+    // Not an API route: fed by the drop-off queue.
+    const sendDropOffEmailsFn = goFn('SendDropOffEmailsFn', 'sendDropOffEmails');
+    sendDropOffEmailsFn.addEventSource(
+      new eventSources.SqsEventSource(dropOffQueue, {
+        batchSize: 10,
+        reportBatchItemFailures: true,
+      }),
+    );
 
     // AI pipeline stays on Node.js (separate scope).
     const pipelineFn = new nodejs.NodejsFunction(this, 'PipelineFn', {
@@ -382,15 +407,24 @@ export class WishTreeStack extends Stack {
     updateStatusFn.addToRolePolicy(sendEmail); // thank-you email
     allow(listNgoWishesFn, ['dynamodb:Query'], [indexArn('ngoId-status-index')]);
     allow(getNgoProfileFn, ['dynamodb:GetItem'], [ngosTable.tableArn]);
-    // Saving an address emails donors of Claimed wishes: read the old profile, list the
-    // NGO's claimed wishes, look up each donor.
+    // Saving an address queues an email per Claimed wish: read the old profile, list the
+    // NGO's claimed wishes, queue them (SendMessageBatch needs sqs:SendMessage).
     allow(putNgoProfileFn, ['dynamodb:GetItem', 'dynamodb:UpdateItem'], [ngosTable.tableArn]);
     allow(putNgoProfileFn, ['dynamodb:Query'], [indexArn('ngoId-status-index')]);
-    allow(putNgoProfileFn, ['dynamodb:GetItem'], [donorsTable.tableArn]);
-    putNgoProfileFn.addToRolePolicy(sendEmail); // drop-off address update
+    allow(putNgoProfileFn, ['sqs:SendMessage'], [dropOffQueue.queueArn]);
+    // The worker reads the wish, the NGO's current address and the donor, then emails.
+    // The SQS event source grants it the receive and delete actions on the queue.
+    allow(
+      sendDropOffEmailsFn,
+      ['dynamodb:GetItem'],
+      [wishesTable.tableArn, ngosTable.tableArn, donorsTable.tableArn],
+    );
+    sendDropOffEmailsFn.addToRolePolicy(sendEmail);
     allow(rejectWishFn, ['dynamodb:GetItem', 'dynamodb:UpdateItem'], [wishesTable.tableArn]);
     // A rejected letter's original photo is deleted.
     allow(rejectWishFn, ['s3:DeleteObject'], [lettersBucket.arnForObjects('letters/*')]);
+    // ...and its public redacted image, under the wishes/ prefix the pipeline writes to.
+    allow(rejectWishFn, ['s3:DeleteObject'], [redactedBucket.arnForObjects('wishes/*')]);
     allow(getNgoWishFn, ['dynamodb:GetItem'], [wishesTable.tableArn]);
     // Presigned GET of the original letter for the review screen.
     allow(getNgoWishFn, ['s3:GetObject'], [lettersBucket.arnForObjects('letters/*')]);
@@ -694,6 +728,11 @@ function acceptNagFindings(
     c.rejectWishFn,
     'AwsSolutions-IAM5[Resource::<LettersBucket5C5556DC.Arn>/letters/*]',
     'Deletes the original photo of a rejected letter; the key is read from the wish the caller owns.',
+  );
+  ack(
+    c.rejectWishFn,
+    'AwsSolutions-IAM5[Resource::<RedactedBucket083B01E6.Arn>/wishes/*]',
+    'Deletes the public redacted image of a rejected letter; the key is read from the wish the caller owns.',
   );
   ack(
     c.getNgoWishFn,

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -17,6 +18,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/aws-sdk-go-v2/service/sqs"
+	sqstypes "github.com/aws/aws-sdk-go-v2/service/sqs/types"
 
 	"github.com/Cheetos-gif/wish-tree/backend/internal/wish"
 )
@@ -130,6 +133,9 @@ func (s *Store) UpdateWish(ctx context.Context, u wish.Update) (*wish.Wish, erro
 	}
 	for name, value := range u.Set {
 		update = update.Set(expression.Name(name), expression.Value(value))
+	}
+	for _, name := range u.Remove {
+		update = update.Remove(expression.Name(name))
 	}
 	cond := expression.AttributeExists(expression.Name("wishId")).
 		And(expression.Name("status").Equal(expression.Value(u.From)))
@@ -403,9 +409,10 @@ func (s *Store) SaveNGOProfile(ctx context.Context, n wish.NGO) (*wish.NGO, erro
 	return &out, nil
 }
 
-// S3 is the part of *s3.Client used to check the redacted bucket.
+// S3 is the part of *s3.Client used on the redacted bucket.
 type S3 interface {
 	HeadObject(ctx context.Context, in *s3.HeadObjectInput, optFns ...func(*s3.Options)) (*s3.HeadObjectOutput, error)
+	DeleteObject(ctx context.Context, in *s3.DeleteObjectInput, optFns ...func(*s3.Options)) (*s3.DeleteObjectOutput, error)
 }
 
 // Objects implements wish.Objects for one bucket.
@@ -430,6 +437,14 @@ func (o *Objects) Exists(ctx context.Context, key string) (bool, error) {
 		return false, nil
 	}
 	return false, fmt.Errorf("head %s: %w", key, err)
+}
+
+// Delete removes key. S3 reports success for a missing key too.
+func (o *Objects) Delete(ctx context.Context, key string) error {
+	if _, err := o.s3.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String(o.bucket), Key: aws.String(key)}); err != nil {
+		return fmt.Errorf("delete %s: %w", key, err)
+	}
+	return nil
 }
 
 // LettersS3 is the part of *s3.Client used on the private letters bucket.
@@ -473,4 +488,47 @@ func (l *Letters) Delete(ctx context.Context, key string) error {
 		return fmt.Errorf("delete letter: %w", err)
 	}
 	return nil
+}
+
+// SQS is the part of *sqs.Client used to queue drop-off emails.
+type SQS interface {
+	SendMessageBatch(ctx context.Context, in *sqs.SendMessageBatchInput, optFns ...func(*sqs.Options)) (*sqs.SendMessageBatchOutput, error)
+}
+
+// sqsBatchMax is the most entries one SendMessageBatch takes.
+const sqsBatchMax = 10
+
+// DropOffQueue implements wish.DropOffQueue on one SQS queue.
+type DropOffQueue struct {
+	sqs SQS
+	url string
+}
+
+// NewDropOffQueue returns a DropOffQueue for the queue at queueURL.
+func NewDropOffQueue(client SQS, queueURL string) *DropOffQueue {
+	return &DropOffQueue{sqs: client, url: queueURL}
+}
+
+// Enqueue sends jobs in batches of ten, one JSON message per job, and returns how many
+// were queued. It stops at the first batch that fails in whole or in part.
+func (q *DropOffQueue) Enqueue(ctx context.Context, jobs []wish.DropOffJob) (int, error) {
+	queued := 0
+	for start := 0; start < len(jobs); start += sqsBatchMax {
+		batch := jobs[start:min(start+sqsBatchMax, len(jobs))]
+		entries := make([]sqstypes.SendMessageBatchRequestEntry, len(batch))
+		for i, job := range batch {
+			body, _ := json.Marshal(job) // two strings always marshal
+			entries[i] = sqstypes.SendMessageBatchRequestEntry{Id: aws.String(strconv.Itoa(i)), MessageBody: aws.String(string(body))}
+		}
+		res, err := q.sqs.SendMessageBatch(ctx, &sqs.SendMessageBatchInput{QueueUrl: aws.String(q.url), Entries: entries})
+		if err != nil {
+			return queued, fmt.Errorf("queue drop-off emails: %w", err)
+		}
+		queued += len(res.Successful)
+		if len(res.Failed) > 0 {
+			return queued, fmt.Errorf("queue drop-off emails: %d of %d failed (%s)",
+				len(res.Failed), len(entries), aws.ToString(res.Failed[0].Code))
+		}
+	}
+	return queued, nil
 }

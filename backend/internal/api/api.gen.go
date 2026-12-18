@@ -331,7 +331,7 @@ type NgoProfileResponse struct {
 type NgoProfileSaveResponse struct {
 	Data NgoProfile `json:"data"`
 
-	// NotifiedDonors Donors emailed the new drop-off address by this save.
+	// NotifiedDonors Drop-off address emails queued by this save (sent shortly after).
 	NotifiedDonors int `json:"notifiedDonors"`
 }
 
