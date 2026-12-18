@@ -444,12 +444,8 @@ export class WishTreeStack extends Stack {
     allow(pipelineFn, ['dynamodb:GetItem'], [ngosTable.tableArn]);
     pipelineFn.addToRolePolicy(
       new iam.PolicyStatement({
-        // These Textract and Rekognition actions have no resource-level permissions.
-        actions: [
-          'textract:DetectDocumentText',
-          'textract:AnalyzeDocument',
-          'rekognition:DetectFaces',
-        ],
+        // This Rekognition action has no resource-level permissions.
+        actions: ['rekognition:DetectFaces'],
         resources: ['*'],
       }),
     );
@@ -762,7 +758,7 @@ function acceptNagFindings(
   ack(
     c.pipelineFn,
     'AwsSolutions-IAM5[Resource::*]',
-    'textract:DetectDocumentText, textract:AnalyzeDocument and rekognition:DetectFaces do not support resource-level permissions.',
+    'rekognition:DetectFaces does not support resource-level permissions.',
   );
   // Only for a cross-region inference profile id (apac., us., ...): see bedrockModelArns.
   const crossRegionModel = inferenceProfileModel(c.bedrockModelId);

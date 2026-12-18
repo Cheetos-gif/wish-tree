@@ -3,8 +3,8 @@ import type { S3Handler } from 'aws-lambda';
 // Stub: the AI pipeline is a teammate's scope. Contract with the API:
 //
 // letters/{ngoId}/{uploadId}.{jpg|png} (private bucket): a child's letter.
-//   1. Read the letter (Bedrock vision reads Hindi and English handwriting; Textract only
-//      reads English handwriting).
+//   1. Read the letter with Bedrock vision: it reads Hindi and English handwriting.
+//      Textract is deliberately not used; see issue #12 and the README.
 //   2. Bedrock: extract wish, age, gift idea and price; redact names.
 //   3. Rekognition: blur faces, write the redacted image to the public bucket.
 //   4. Put a Wish item in DynamoDB: status PendingReview, ngoId from the key,

@@ -38,7 +38,7 @@ Wish lifecycle (`WishStatus`): `PendingReview` → `Open` → `Claimed` → `Gif
 | Auth        | Cognito user pool, groups `ngo` and `donor`, post-confirmation trigger (Go)                               |
 | Data        | DynamoDB wishes (GSIs `status-city-index`, `ngoId-status-index`, `donorId-claimedAt-index`), NGOs, donors |
 | Storage     | Private S3 bucket (originals, `letters/` prefix); redacted bucket behind CloudFront                       |
-| AI pipeline | Bedrock, Rekognition, Textract (Lambda on Node 26, TypeScript; stub for now)                              |
+| AI pipeline | Bedrock, Rekognition (Lambda on Node 26, TypeScript; stub for now)                                        |
 | Email       | SES                                                                                                       |
 | Cost guard  | AWS Budget, $10/month, emails at 50% / 80% actual and 100% forecast                                       |
 
@@ -86,7 +86,7 @@ Contracts with the AI pipeline:
 - Thank-you notes go through the same private bucket: `POST /upload-url` with `purpose: thankYou` and the `wishId` returns a form for `thank-you/{ngoId}/{wishId}/{uploadId}.{ext}` and the path where the pipeline must write the redacted copy (`thank-you/{wishId}/{uploadId}.{ext}` in the redacted bucket). The NGO passes that path as `thankYouNotePath` when marking the wish `Delivered`. If the redacted copy is not there yet, the API answers `409 note_not_ready` and changes nothing; the web app then offers to mark it delivered without the note.
 - Keys whose upload id starts with `demo-` come from `scripts/seed-demo.sh`, which writes their wishes itself. The pipeline must skip them.
 - The full contract is the comment at the top of `backend/src/handlers/pipeline.ts`.
-- Pipeline permissions are explicit: read `letters/*`, write the redacted bucket, `PutItem` on `Wishes`, `GetItem` on `NGOs`, Textract, Rekognition, and `InvokeModel` on the one Bedrock model. If the pipeline needs more, add the exact action in the stack.
+- Pipeline permissions are explicit: read `letters/*`, write the redacted bucket, `PutItem` on `Wishes`, `GetItem` on `NGOs`, Rekognition, and `InvokeModel` on the one Bedrock model. If the pipeline needs more, add the exact action in the stack.
 
 ## Web app
 
@@ -189,7 +189,7 @@ One person deploys the shared dev stack; everyone else points their `.env` at it
    - `STAGE` (default `dev`): names the stack `WishTree-<stage>` and every fixed resource name, so stages can share an account.
    - `WISH_TREE_REGION` (default `ap-south-1`). The stack ignores `AWS_REGION`, so a CLI profile can't move it by accident.
    - `SES_SENDER_EMAIL`, `BUDGET_ALERT_EMAIL`, and in the SES sandbox `SES_SANDBOX_RECIPIENTS`.
-   - `BEDROCK_MODEL_ID` and `BEDROCK_REGION` (default: the stack region). An id that starts with `apac.`, `us.`, `eu.` or `global.` is a cross-region inference profile; the stack then allows the profile and its model in any region of that geography. `apac.` keeps letters in Asia Pacific.
+   - `BEDROCK_MODEL_ID` and `BEDROCK_REGION` (default: the stack region). An id that starts with `in.`, `apac.`, `us.`, `eu.` or `global.` is a cross-region inference profile; the stack then allows the profile and its model in any region of that geography. `apac.` keeps letters in Asia Pacific, `in.` keeps them in India. Read the account limits below first: on an account from the new AWS experience, use a plain model id.
    - `FRONTEND_ORIGIN`: exactly one origin (no list, no `*`). It is the only origin API CORS and the letters bucket CORS allow, so local dev and the Amplify site can't both work against one deploy.
    - `AMPLIFY_BRANCH` (default `main`).
 3. Once per account and region: `npm run bootstrap -w infra`.
@@ -207,23 +207,31 @@ Notes:
 - The letters bucket and its S3 access-log bucket are `RETAIN` (children's data and its audit trail); other resources are `DESTROY` so `cdk destroy` cleans up. All three tables have point-in-time recovery.
 - Lambda concurrency: the API Lambdas are bounded by the API throttling above. `PIPELINE_RESERVED_CONCURRENCY` caps the pipeline, but AWS keeps at least 100 unreserved, so new accounts with a total limit of 10 can't reserve any. Leave it empty there.
 
+### Account limits in the new AWS experience
+
+An account created through [Sign up for AWS (new)](https://docs.aws.amazon.com/accounts/latest/reference/supported-services-sign-up-new.html) is preconfigured, and three of its limits change this stack. Check them before the first deploy.
+
+- **One region, and you do not choose it.** AWS assigns the region from the contact country: India maps to Asia Pacific (Sydney) `ap-southeast-2`. Changing the contact address does not move it, and `ap-south-1` is refused. Set `WISH_TREE_REGION` to the project's region, or activate advanced features. See [AWS Regions for your projects](https://docs.aws.amazon.com/accounts/latest/reference/project-regions.html).
+- **No cross-region features.** A Bedrock `in.`, `apac.` or `global.` inference profile is one, so use a plain model id in the project region. The code supports both.
+- **Textract needs the Paid Plan.** The pipeline therefore reads handwriting with Bedrock vision alone, which it needs anyway for Hindi, and the stack grants no Textract action.
+
 ## Security review
 
 `synth:check` runs cdk-nag. Findings we fixed: least-privilege IAM with explicit actions (no `grant*` wildcards), SES scoped to the sender identity, Bedrock scoped to one model (or one inference profile and its model), PITR on all tables, S3 access logs for both buckets, API access logs, optional TOTP MFA, latest Node runtime. Findings we accepted, with the reason in `acceptNagFindings()` in the stack:
 
-| Rule            | Why it is accepted                                                                                                               |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| IAM4 (Lambda)   | `AWSLambdaBasicExecutionRole` only writes CloudWatch Logs                                                                        |
-| IAM4 (API)      | API Gateway's account role for access logs, the documented managed policy                                                        |
-| IAM5            | `letters/*`, `thank-you/*`, redacted `*` prefixes; Textract and Rekognition need `*`; an inference profile's model in any region |
-| COG2            | MFA is optional so demo donors can sign up; NGO staff should turn it on                                                          |
-| COG8            | Cognito Plus is billed per user, over the $10 budget                                                                             |
-| APIG2           | Request validators are in the OpenAPI definition, which cdk-nag can't see                                                        |
-| APIG3, CFR2     | WAF costs more than the budget; throttling limits abuse instead                                                                  |
-| APIG6           | Execution logs can hold request bodies and can't get a retention; access logs are on                                             |
-| CFR1            | No country restriction needed for redacted images                                                                                |
-| CFR3            | CloudFront standard logs need an ACL bucket; the origin bucket has S3 access logs                                                |
-| CFR4            | The default `cloudfront.net` certificate can't set a minimum TLS; needs a custom domain                                          |
-| S1 (log bucket) | The access-log bucket doesn't log itself                                                                                         |
+| Rule            | Why it is accepted                                                                                                   |
+| --------------- | -------------------------------------------------------------------------------------------------------------------- |
+| IAM4 (Lambda)   | `AWSLambdaBasicExecutionRole` only writes CloudWatch Logs                                                            |
+| IAM4 (API)      | API Gateway's account role for access logs, the documented managed policy                                            |
+| IAM5            | `letters/*`, `thank-you/*`, redacted `*` prefixes; Rekognition needs `*`; an inference profile's model in any region |
+| COG2            | MFA is optional so demo donors can sign up; NGO staff should turn it on                                              |
+| COG8            | Cognito Plus is billed per user, over the $10 budget                                                                 |
+| APIG2           | Request validators are in the OpenAPI definition, which cdk-nag can't see                                            |
+| APIG3, CFR2     | WAF costs more than the budget; throttling limits abuse instead                                                      |
+| APIG6           | Execution logs can hold request bodies and can't get a retention; access logs are on                                 |
+| CFR1            | No country restriction needed for redacted images                                                                    |
+| CFR3            | CloudFront standard logs need an ACL bucket; the origin bucket has S3 access logs                                    |
+| CFR4            | The default `cloudfront.net` certificate can't set a minimum TLS; needs a custom domain                              |
+| S1 (log bucket) | The access-log bucket doesn't log itself                                                                             |
 
 The IAM policies were not validated with IAM Access Analyzer (no AWS account access while building this), so review them before the first deploy. Uploads are capped at 10 MB by the presigned POST policy. The browser strips EXIF and resizes photos, but only the web app does this: the presigned POST still accepts any JPEG or PNG up to 10 MB from anyone holding a form. If a second client ever uploads, bring back a server-side check (issue #21).
