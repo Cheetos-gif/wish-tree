@@ -233,9 +233,9 @@ One person deploys the shared dev stack; everyone else points their `.env` at it
 1. Configure credentials: `aws configure sso` (or `aws configure`), set `AWS_PROFILE` in `.env`.
 2. Fill the infra values in `.env` (all listed in `.env.example`):
    - `STAGE` (default `dev`): names the stack `WishTree-<stage>` and every fixed resource name, so stages can share an account.
-   - `WISH_TREE_REGION` (default `ap-south-1`). The stack ignores `AWS_REGION`, so a CLI profile can't move it by accident.
+   - `WISH_TREE_REGION` (default `ap-south-1`; `.env.example` sets `ap-southeast-2`). The stack ignores `AWS_REGION`, so a CLI profile can't move it by accident. A project from "Sign up for AWS (new)" is locked to one region (Sydney for India), so use that region there.
    - `SES_SENDER_EMAIL`, `BUDGET_ALERT_EMAIL`, and in the SES sandbox `SES_SANDBOX_RECIPIENTS`.
-   - `BEDROCK_MODEL_ID` and `BEDROCK_REGION` (default: the stack region). An id that starts with `apac.`, `us.`, `eu.` or `global.` is a cross-region inference profile; the stack then allows the profile and its model in any region of that geography. `apac.` keeps letters in Asia Pacific.
+   - `BEDROCK_MODEL_ID` and `BEDROCK_REGION` (default: the stack region). The model must accept images: the pipeline has Bedrock read the handwriting, because Textract is not available on the AWS Free plan. `.env.example` uses `amazon.nova-pro-v1:0` (in-region in Sydney); Claude 3 Haiku reached end of life in 2026. An id that starts with `apac.`, `us.`, `eu.` or `global.` is a cross-region inference profile; the stack then allows the profile and its model in any region of that geography. `apac.` keeps letters in Asia Pacific.
    - `FRONTEND_ORIGIN`: exactly one origin (no list, no `*`). It is the only origin API CORS and the letters bucket CORS allow, so local dev and the Amplify site can't both work against one deploy.
    - `AMPLIFY_BRANCH` (default `main`).
 3. Once per account and region: `pnpm --filter @wish-tree/infra bootstrap`.
