@@ -217,7 +217,7 @@ Checks (the root `pnpm-lock.yaml` is the only lockfile):
 - `pnpm --filter @wish-tree/infra synth:check`: synthesizes a `dev` and a `prod` stack with placeholder settings, no AWS account needed. Builds the Go binaries, runs cdk-nag (AwsSolutions) and fails on any unacknowledged finding or on a resource name the two stages would share.
 - `pnpm check`: build, lint, tests, tooling tests, Go checks and the generated-types check together.
 
-CI (`.github/workflows/check.yml`) runs `pnpm check` and `synth:check` on every pull request, with Node from `.nvmrc` and Go 1.26.4. It has no AWS credentials.
+CI (`.github/workflows/check.yml`) runs on every pull request with Node from `.nvmrc` and Go 1.26.4, and has no AWS credentials. On Linux it runs `pnpm check` (Go tests with `-race`) and `synth:check`. On Linux, macOS and Windows it runs the tooling tests, the TypeScript build, the generated-type check and `go test ./...`. A separate Linux job runs `pnpm test:local` against an isolated Compose project.
 
 ### Changing the API
 
