@@ -17,23 +17,40 @@ import { unconfiguredAuth } from './auth/unconfigured';
 import { config } from './config';
 import { createQueryClient } from './lib/queryClient';
 
-const auth = config.userPoolId && config.clientId ? createCognitoAuth() : unconfiguredAuth;
-const api = createApiClient({
-  baseUrl: config.apiUrl,
-  getToken: async () => (await auth.getSession())?.idToken,
-});
-const queryClient = createQueryClient();
+import type { AuthService } from './auth/types';
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <ApiProvider client={api}>
-        <AuthProvider service={auth}>
-          <BrowserRouter>
-            <App />
-          </BrowserRouter>
-        </AuthProvider>
-      </ApiProvider>
-    </QueryClientProvider>
-  </StrictMode>,
-);
+async function bootstrap() {
+  let auth: AuthService;
+  let onUnauthorized: (() => void) | undefined;
+  if (__LOCAL_DEV__) {
+    // Offline dev server only: the fixture sign-in. Builds drop this branch and the module.
+    const { createLocalAuth } = await import('./auth/local');
+    const local = createLocalAuth();
+    auth = local;
+    onUnauthorized = () => local.invalidate();
+  } else {
+    auth = config.userPoolId && config.clientId ? createCognitoAuth() : unconfiguredAuth;
+  }
+  const api = createApiClient({
+    baseUrl: config.apiUrl,
+    getToken: async () => (await auth.getSession())?.idToken,
+    onUnauthorized,
+  });
+  const queryClient = createQueryClient();
+
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <QueryClientProvider client={queryClient}>
+        <ApiProvider client={api}>
+          <AuthProvider service={auth}>
+            <BrowserRouter>
+              <App />
+            </BrowserRouter>
+          </AuthProvider>
+        </ApiProvider>
+      </QueryClientProvider>
+    </StrictMode>,
+  );
+}
+
+void bootstrap();

@@ -9,10 +9,12 @@ interface Options {
   /** The raw Cognito ID token, or undefined when signed out. */
   getToken: () => Promise<string | undefined>;
   fetch?: (input: Request) => Promise<Response>;
+  /** Called when the API answers 401, so the app can drop a session the API no longer knows. */
+  onUnauthorized?: () => void;
 }
 
 /** A typed client for openapi/openapi.yaml. Sends the ID token on every call when signed in. */
-export function createApiClient({ baseUrl, getToken, fetch }: Options): ApiClient {
+export function createApiClient({ baseUrl, getToken, fetch, onUnauthorized }: Options): ApiClient {
   const baseFetch = fetch ?? ((req: Request) => globalThis.fetch(req));
   const client = createClient<paths>({
     baseUrl,
@@ -31,6 +33,10 @@ export function createApiClient({ baseUrl, getToken, fetch }: Options): ApiClien
       const token = await getToken().catch(() => undefined);
       if (token) request.headers.set('Authorization', token);
       return request;
+    },
+    onResponse({ response }) {
+      if (response.status === 401) onUnauthorized?.();
+      return response;
     },
   });
   return client;

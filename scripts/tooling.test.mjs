@@ -7,6 +7,7 @@ import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chunk, listGoFiles, requireCgo } from './check-go.mjs';
+import { scanDist } from './check-bundle.mjs';
 import { compare, formatTypeScript, genApi } from './gen-api.mjs';
 import { fixtureEnv, localInit, NGOS_TABLE, WISHES_TABLE } from './local-init.mjs';
 import {
@@ -405,4 +406,20 @@ fs.writeFileSync(${JSON.stringify(record)}, JSON.stringify({
       assert.deepEqual(left, before);
     },
   );
+});
+
+describe('check-bundle', () => {
+  test('finds offline-only code in a build and passes a clean one', async () => {
+    const dist = await fixtureDir('dist with spaces');
+    await mkdir(path.join(dist, 'assets'), { recursive: true });
+    await writeFile(path.join(dist, 'index.html'), '<script src="/assets/index.js"></script>');
+    await writeFile(path.join(dist, 'assets', 'index.js'), 'fetch("https://api.example")');
+    assert.deepEqual(scanDist(dist), []);
+    await writeFile(path.join(dist, 'assets', 'chunk.js'), 'fetch("/__local/session")');
+    assert.deepEqual(scanDist(dist), [`${path.join('assets', 'chunk.js')}: /__local`]);
+  });
+
+  test('a missing build names what to run', () => {
+    assert.throws(() => scanDist(path.join(tmp, 'no-dist')), /pnpm build/);
+  });
 });

@@ -14,10 +14,11 @@
     "lint": "eslint . && prettier --check .",
     "gen:api": "node scripts/gen-api.mjs",
     "check:generated": "node scripts/gen-api.mjs --check",
+    "check:bundle": "node scripts/check-bundle.mjs",
     "test:go": "node scripts/check-go.mjs",
     "test:tooling": "node --test scripts/tooling.test.mjs",
     "test:local": "node --test frontend/e2e/local.e2e.mjs",
-    "check": "pnpm run build && pnpm run lint && pnpm run test && pnpm run test:tooling && pnpm run test:go && pnpm run check:generated",
+    "check": "pnpm run build && pnpm run check:bundle && pnpm run lint && pnpm run test && pnpm run test:tooling && pnpm run test:go && pnpm run check:generated",
     "format": "prettier --write .",
     "deploy": "pnpm --filter @wish-tree/infra deploy",
     "test": "pnpm -r --if-present run test"

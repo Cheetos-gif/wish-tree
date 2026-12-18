@@ -114,6 +114,8 @@ interface RenderOptions {
   transport?: Transport;
   prepare?: PreparePhoto;
   auth?: AuthService;
+  /** Passed to the API client, as main.tsx does for the offline sign-in. */
+  onUnauthorized?: () => void;
 }
 
 /** jsdom cannot decode images, so tests stand in for the browser: every photo becomes a JPEG. */
@@ -126,8 +128,9 @@ export function renderApp(path: string, opts: RenderOptions = {}) {
   const api = fakeApi(opts.routes ?? {});
   const client = createApiClient({
     baseUrl: API,
-    getToken: async () => session?.idToken,
+    getToken: async () => (opts.auth ? (await auth.getSession())?.idToken : session?.idToken),
     fetch: api.fetch,
+    onUnauthorized: opts.onUnauthorized,
   });
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } },

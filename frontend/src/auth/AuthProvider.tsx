@@ -38,6 +38,8 @@ export function AuthProvider({ service, children }: { service: AuthService; chil
     };
   }, [service, setSession]);
 
+  useEffect(() => service.subscribe?.((s) => setSession(s)), [service, setSession]);
+
   const signOut = useCallback(async () => {
     await service.signOut();
     setSession(null);

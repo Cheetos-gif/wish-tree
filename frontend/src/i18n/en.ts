@@ -315,6 +315,28 @@ export const en = {
     notified_other: "We're emailing the new address to {{count}} donors.",
     noNgo: 'Your account is not linked to an NGO yet. Please ask the Wish Tree team.',
   },
+  local: {
+    banner:
+      'Local development: these are sample accounts, not real sign-in. Uploaded letters are stored but the AI pipeline does not run, so they are not read or redacted.',
+    signInTitle: 'Sign in with a sample account',
+    signInIntro:
+      'This local copy of Wish Tree has no real accounts. Pick a sample donor or NGO staff member.',
+    notProduction: 'Sample accounts only work on this computer. They are not production sign-in.',
+    identityLegend: 'Sample account',
+    donor: 'Donor',
+    ngoStaff: 'NGO staff',
+    donor1: 'Demo donor (has claimed wishes)',
+    donor2: 'Second demo donor',
+    ngo1: 'Staff at Demo NGO 1',
+    ngo2: 'Staff at Demo NGO 2',
+    ngo3: 'Staff at Demo NGO 3',
+    signIn: 'Sign in as this account',
+    failed: "The local API didn't sign you in. Check that make up is running and try again.",
+    uploadNotice:
+      'The AI pipeline does not run locally. Photos you upload are stored, but no wish is made from them.',
+    uploadDoneText:
+      'Stored in the local letters bucket. Nothing reads or redacts them here, so they will not appear as letters to check.',
+  },
   notFound: {
     title: 'Page not found',
     text: 'The link may be old or mistyped.',

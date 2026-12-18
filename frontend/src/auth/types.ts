@@ -32,6 +32,11 @@ export interface AuthService {
   forgotPassword(email: string): Promise<void>;
   confirmPassword(email: string, code: string, newPassword: string): Promise<void>;
   signOut(): Promise<void>;
+  /**
+   * Optional: calls the listener when the session changes outside a sign-in step (for example
+   * it was ended by the API). Returns the unsubscribe function.
+   */
+  subscribe?(listener: (session: Session | null) => void): () => void;
 }
 
 /** Cognito error names the UI shows a specific message for. */
