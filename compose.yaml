@@ -1,0 +1,174 @@
+# Offline development stack: the Wish Tree web app and API on local emulators. No AWS account,
+# credentials or paid API is used. Start it with `make up` (or `docker compose up --build
+# --detach --wait web api`). Ports are published on 127.0.0.1 only; change them with
+# LOCAL_WEB_PORT, LOCAL_API_PORT, LOCAL_S3_PORT and LOCAL_MAIL_PORT.
+#
+# Data persists in named volumes until `make reset CONFIRM=wish-tree-local`.
+name: wish-tree-local
+
+x-local-api-env: &local-api-env
+  APP_ENV: local
+  LOCAL_DYNAMODB_ENDPOINT: http://dynamodb:8000
+  LOCAL_S3_ENDPOINT: http://s3:8333
+  LOCAL_SQS_ENDPOINT: http://sqs:9324
+  LOCAL_MAIL_ENDPOINT: http://mailpit:8025
+  # The browser's view of S3 and the web app: presigned URLs and the CDN base use these.
+  LOCAL_S3_PUBLIC_ENDPOINT: http://localhost:${LOCAL_S3_PORT:-8333}
+  LOCAL_WEB_ORIGIN: http://localhost:${LOCAL_WEB_PORT:-5173}
+  LOCAL_STATE_DIR: /var/lib/wish-tree
+  LOCAL_SPEC_PATH: /workspace/openapi/openapi.yaml
+  LOCAL_TABLES_FILE: /workspace/docker/local/dynamodb.json
+
+services:
+  web:
+    build:
+      context: .
+      target: web-dev
+    environment:
+      LOCAL_VITE_HOST: 0.0.0.0
+      LOCAL_VITE_POLL: '1'
+      LOCAL_API_PROXY_TARGET: http://api:8080
+      LOCAL_WEB_ORIGIN: http://localhost:${LOCAL_WEB_PORT:-5173}
+      LOCAL_S3_PUBLIC_ENDPOINT: http://localhost:${LOCAL_S3_PORT:-8333}
+    ports:
+      - 127.0.0.1:${LOCAL_WEB_PORT:-5173}:5173
+    volumes:
+      - type: bind
+        source: ./frontend/src
+        target: /workspace/frontend/src
+        read_only: true
+      - type: bind
+        source: ./shared/src
+        target: /workspace/shared/src
+        read_only: true
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:5173/api/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      target: api-dev
+    environment: *local-api-env
+    ports:
+      - 127.0.0.1:${LOCAL_API_PORT:-8080}:8080
+    volumes:
+      - type: bind
+        source: ./backend
+        target: /workspace/backend
+        read_only: true
+      - type: bind
+        source: ./openapi
+        target: /workspace/openapi
+        read_only: true
+      - api-state:/var/lib/wish-tree
+      - api-go-cache:/home/wish/.cache/go-build
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD, wish-tree-local, healthcheck, --url=http://127.0.0.1:8080/health]
+      interval: 5s
+      timeout: 5s
+      retries: 6
+      start_period: 90s
+    restart: unless-stopped
+
+  init:
+    build:
+      context: .
+      target: local-init
+    environment:
+      <<: *local-api-env
+      LOCAL_DEVSERVER: wish-tree-local
+    volumes:
+      - api-state:/var/lib/wish-tree
+    depends_on:
+      dynamodb:
+        condition: service_started
+      s3:
+        condition: service_started
+      sqs:
+        condition: service_started
+      mailpit:
+        condition: service_healthy
+    restart: 'no'
+
+  dynamodb:
+    build:
+      context: .
+      target: dynamodb-dev
+    volumes:
+      - dynamodb-data:/data
+    restart: unless-stopped
+
+  s3:
+    image: chrislusf/seaweedfs:4.58@sha256:f26673b1a6c7545d8b68f70513ebe07b71d2c5d1173357039e5b679bcb5ea168
+    command:
+      - server
+      - -dir=/data
+      - -s3
+      - -filer
+      - -ip=s3
+      - -ip.bind=0.0.0.0
+      - -s3.config=/etc/seaweedfs/s3.json
+      - -volume.max=5
+    environment:
+      # One server, so new volumes need a replication of one copy (000) to grow.
+      WEED_MASTER_VOLUME_GROWTH_COPY_1: '1'
+    ports:
+      - 127.0.0.1:${LOCAL_S3_PORT:-8333}:8333
+    volumes:
+      - s3-data:/data
+      - type: bind
+        source: ./docker/local/s3.json
+        target: /etc/seaweedfs/s3.json
+        read_only: true
+    restart: unless-stopped
+
+  sqs:
+    image: softwaremill/elasticmq-native:1.7.1@sha256:e4580ab9ad1bd5cd37b4ba04911bc5ccc8cd2d9ab4de56ece65acee71c24e05c
+    volumes:
+      - sqs-data:/data
+      - type: bind
+        source: ./docker/local/elasticmq.conf
+        target: /opt/elasticmq.conf
+        read_only: true
+    restart: unless-stopped
+
+  mailpit:
+    image: axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
+    environment:
+      MP_DATABASE: /data/mailpit.db
+    ports:
+      - 127.0.0.1:${LOCAL_MAIL_PORT:-8025}:8025
+    volumes:
+      - mail-data:/data
+    restart: unless-stopped
+
+  # `make check`: the repository checks in a container. Not part of the running stack.
+  checks:
+    profiles: [tools]
+    build:
+      context: .
+      target: checks
+    network_mode: none
+
+volumes:
+  api-state:
+  api-go-cache:
+  dynamodb-data:
+  s3-data:
+  sqs-data:
+  mail-data:

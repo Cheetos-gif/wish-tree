@@ -17,7 +17,8 @@ export default tseslint.config(
   {
     files: [
       'backend/**/*.ts',
-      'infra/**/*.ts',
+      'infra/**/*.{ts,mjs}',
+      'frontend/e2e/**/*.mjs',
       '*.mjs',
       'scripts/**/*.mjs',
       '**/*.config.{js,mjs,cjs,ts}',

@@ -10,7 +10,7 @@
     "deploy": "cdk deploy",
     "diff": "cdk diff",
     "bootstrap": "cdk bootstrap",
-    "test": "tsx --test lib/*.test.ts"
+    "test": "node bin/run-tests.mjs"
   },
   "dependencies": {
     "@aws-cdk/aws-lambda-go-alpha": "2.279.0-alpha.0",

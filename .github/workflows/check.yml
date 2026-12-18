@@ -1,4 +1,5 @@
-# Build, lint, Go tests, generated-type drift and an offline CDK synth with cdk-nag.
+# Build, lint, Go tests, generated-type drift and an offline CDK synth with cdk-nag, plus a
+# native portability matrix and an isolated Compose smoke test of the offline local stack.
 # No AWS credentials: nothing here can reach an AWS account.
 name: check
 
@@ -12,37 +13,121 @@ concurrency:
   group: check-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Make sure the AWS SDK and CDK never pick up credentials or a profile.
+  AWS_CONFIG_FILE: /dev/null
+  AWS_SHARED_CREDENTIALS_FILE: /dev/null
+  CDK_DISABLE_VERSION_CHECK: 'true'
+  # Matches the Go image in the Dockerfile. go.mod keeps its compatible minimum version.
+  GO_VERSION: '1.26.4'
+  GOTOOLCHAIN: local
+
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      # Make sure the AWS SDK and CDK never pick up credentials or a profile.
-      AWS_CONFIG_FILE: /dev/null
-      AWS_SHARED_CREDENTIALS_FILE: /dev/null
-      CDK_DISABLE_VERSION_CHECK: 'true'
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
 
+      # pnpm first, so setup-node can cache its store. The version comes from packageManager.
+      - uses: pnpm/action-setup@v4
+
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
-          cache: npm
+          node-version-file: .nvmrc
+          cache: pnpm
 
       - uses: actions/setup-go@v5
         with:
-          go-version-file: backend/go.mod
+          go-version: ${{ env.GO_VERSION }}
           cache-dependency-path: backend/go.sum
 
       - name: Install golangci-lint
         run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0
 
-      - run: npm ci
+      - run: pnpm install --frozen-lockfile
 
-      - name: Build, lint, Go tests, generated types
-        run: npm run check
+      - name: Install the locked Playwright Chromium
+        run: pnpm --filter @wish-tree/frontend exec playwright install --with-deps chromium
 
-      - name: CDK synth and cdk-nag (offline)
-        run: npm run synth:check -w infra
+      - name: Build, bundle check, lint, tests (Go with -race), generated types
+        run: pnpm check
+
+      - name: CDK synth, cdk-nag and local table check (offline)
+        run: pnpm --filter @wish-tree/infra synth:check
+
+  portability:
+    name: native (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      # /dev/null does not exist on Windows; NUL is its null device.
+      AWS_CONFIG_FILE: ${{ matrix.os == 'windows-latest' && 'NUL' || '/dev/null' }}
+      AWS_SHARED_CREDENTIALS_FILE: ${{ matrix.os == 'windows-latest' && 'NUL' || '/dev/null' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: backend/go.sum
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Node tooling tests
+        run: pnpm test:tooling
+
+      - name: TypeScript build
+        run: pnpm build
+
+      - name: Generated types are up to date
+        run: pnpm check:generated
+
+      # -race needs a C compiler, which these runners may lack. The Linux job and the
+      # checks container keep the race detector.
+      - name: Go tests
+        run: go -C backend test ./...
+
+  local-stack:
+    name: offline stack smoke test (Compose)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Install the locked Playwright Chromium
+        run: pnpm --filter @wish-tree/frontend exec playwright install --with-deps chromium
+
+      - name: Check Docker and Compose
+        run: make doctor
+
+      # Starts its own Compose project (wish-tree-smoke) on separate ports and removes only
+      # its own containers and volumes afterwards.
+      - name: Isolated end-to-end and persistence test
+        run: pnpm test:local

@@ -9,7 +9,10 @@ const WishDetail = lazy(() => import('./pages/WishDetail'));
 const ClaimConfirmation = lazy(() => import('./pages/ClaimConfirmation'));
 const MyWishes = lazy(() => import('./pages/MyWishes'));
 const StatusThankYou = lazy(() => import('./pages/StatusThankYou'));
-const SignIn = lazy(() => import('./pages/SignIn'));
+// The offline dev server signs in with fixture identities; builds only contain the real page.
+const SignIn = lazy(() =>
+  __LOCAL_DEV__ ? import('./pages/LocalSignIn') : import('./pages/SignIn'),
+);
 const NgoDashboard = lazy(() => import('./pages/NgoDashboard'));
 const UploadLetters = lazy(() => import('./pages/UploadLetters'));
 const NgoWishes = lazy(() => import('./pages/NgoWishes'));

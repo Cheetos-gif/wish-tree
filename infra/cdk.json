@@ -1,5 +1,5 @@
 {
-  "app": "npx tsx bin/wish-tree.ts",
+  "app": "pnpm exec tsx bin/wish-tree.ts",
   "watch": {
     "include": ["**"],
     "exclude": ["README.md", "cdk*.json", "node_modules", "cdk.out"]

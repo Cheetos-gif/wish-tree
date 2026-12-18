@@ -1,0 +1,28 @@
+# Air (v1.67.7) settings for the api service. It watches the Go sources and openapi.yaml,
+# rebuilds the local API to /tmp and restarts it. Polling works on Docker Desktop bind mounts.
+root = "/workspace"
+tmp_dir = "/tmp/air"
+# Never load the root .env: the local API takes its settings from compose.yaml only.
+env_files = []
+
+[build]
+cmd = "go -C backend build -o /tmp/air/wish-tree-local ./cmd/devserver"
+entrypoint = ["/tmp/air/wish-tree-local"]
+args_bin = ["serve", "--listen=0.0.0.0:8080"]
+include_dir = ["backend", "openapi"]
+include_ext = ["go", "yaml"]
+exclude_dir = ["backend/node_modules", "backend/src"]
+exclude_regex = ["_test\\.go$"]
+follow_symlink = false
+poll = true
+poll_interval = 500
+delay = 500
+send_interrupt = true
+kill_delay = 5000
+stop_on_error = false
+
+[log]
+time = false
+
+[misc]
+clean_on_exit = true

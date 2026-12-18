@@ -91,6 +91,11 @@ export default function Layout() {
             )}
           </ul>
         </nav>
+        {__LOCAL_DEV__ && (
+          <p className="border-t border-marigold-700/30 bg-marigold-50 px-4 py-2 text-center text-sm text-ink">
+            {t('local.banner')}
+          </p>
+        )}
       </header>
       <main
         id="main"

@@ -1,0 +1,153 @@
+{
+  "_comment": "CreateTable inputs for the local DynamoDB. Keys and index projections must match infra/lib/wish-tree-stack.ts; pnpm --filter @wish-tree/infra synth:check compares them.",
+  "tables": [
+    {
+      "TableName": "wish-tree-local-wishes",
+      "BillingMode": "PAY_PER_REQUEST",
+      "AttributeDefinitions": [
+        {
+          "AttributeName": "wishId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "status",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "city",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "ngoId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "donorId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "claimedAt",
+          "AttributeType": "S"
+        }
+      ],
+      "KeySchema": [
+        {
+          "AttributeName": "wishId",
+          "KeyType": "HASH"
+        }
+      ],
+      "GlobalSecondaryIndexes": [
+        {
+          "IndexName": "status-city-index",
+          "KeySchema": [
+            {
+              "AttributeName": "status",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "city",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        },
+        {
+          "IndexName": "ngoId-status-index",
+          "KeySchema": [
+            {
+              "AttributeName": "ngoId",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "status",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "INCLUDE",
+            "NonKeyAttributes": [
+              "city",
+              "wishText",
+              "childAge",
+              "giftIdea",
+              "giftPrice",
+              "redactedImageUrl",
+              "thankYouNoteUrl",
+              "donorId",
+              "createdAt",
+              "updatedAt",
+              "claimedAt",
+              "giftReceivedAt",
+              "deliveredAt",
+              "rejectReason"
+            ]
+          }
+        },
+        {
+          "IndexName": "donorId-claimedAt-index",
+          "KeySchema": [
+            {
+              "AttributeName": "donorId",
+              "KeyType": "HASH"
+            },
+            {
+              "AttributeName": "claimedAt",
+              "KeyType": "RANGE"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "INCLUDE",
+            "NonKeyAttributes": [
+              "status",
+              "city",
+              "wishText",
+              "childAge",
+              "giftIdea",
+              "giftPrice",
+              "redactedImageUrl",
+              "thankYouNoteUrl",
+              "createdAt",
+              "updatedAt",
+              "giftReceivedAt",
+              "deliveredAt"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "TableName": "wish-tree-local-ngos",
+      "BillingMode": "PAY_PER_REQUEST",
+      "AttributeDefinitions": [
+        {
+          "AttributeName": "ngoId",
+          "AttributeType": "S"
+        }
+      ],
+      "KeySchema": [
+        {
+          "AttributeName": "ngoId",
+          "KeyType": "HASH"
+        }
+      ]
+    },
+    {
+      "TableName": "wish-tree-local-donors",
+      "BillingMode": "PAY_PER_REQUEST",
+      "AttributeDefinitions": [
+        {
+          "AttributeName": "donorId",
+          "AttributeType": "S"
+        }
+      ],
+      "KeySchema": [
+        {
+          "AttributeName": "donorId",
+          "KeyType": "HASH"
+        }
+      ]
+    }
+  ]
+}
