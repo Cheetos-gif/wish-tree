@@ -197,6 +197,7 @@ try {
   await chrome?.stop();
   await web?.close();
   await api.close();
-  await rm(work, { recursive: true, force: true });
+  // Chromium can still be writing to its profile for a moment after it exits.
+  await rm(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
 process.exit(failed ? 1 : 0);
