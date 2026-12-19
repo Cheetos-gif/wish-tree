@@ -12,6 +12,7 @@ import { createStorage, loadConfig, type StorageService } from './pipeline/stora
 import type {
   BedrockLikeClient,
   DynamoDocLikeClient,
+  ExtractedWishData,
   Logger,
   PipelineConfig,
   PipelineDeps,
@@ -37,6 +38,16 @@ function getSanitizedErrorDetails(err: unknown): { name: string; code?: string |
     ...(rawCode !== undefined ? { code: rawCode } : {}),
   };
 }
+
+/**
+ * Used when the AI cannot read a letter. The wish is still created in PendingReview with an
+ * empty text, so NGO staff read the original and type it in. Nothing private is invented.
+ */
+const MANUAL_ENTRY: ExtractedWishData = {
+  wishText: '',
+  language: 'other',
+  detectedPiiCategories: [],
+};
 
 export type AsyncS3Handler = (
   event: S3Event,
@@ -166,10 +177,20 @@ export function createHandler(deps?: PipelineDeps): AsyncS3Handler {
 
     if (parsed.type === 'letter') {
       const [extracted, redaction, ngo] = await Promise.all([
-        services.extractWish({
-          imageBytes,
-          contentType: parsed.contentType,
-        }),
+        services
+          .extractWish({
+            imageBytes,
+            contentType: parsed.contentType,
+          })
+          .catch((err: unknown): ExtractedWishData => {
+            const details = getSanitizedErrorDetails(err);
+            logger.warn('AI extraction failed; wish needs manual entry', {
+              key: parsed.key,
+              errorName: details.name,
+              ...(details.code !== undefined ? { errorCode: details.code } : {}),
+            });
+            return MANUAL_ENTRY;
+          }),
         services.redactImage({
           imageBytes,
           contentType: parsed.contentType,

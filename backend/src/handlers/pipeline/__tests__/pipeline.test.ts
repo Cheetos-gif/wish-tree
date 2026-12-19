@@ -101,6 +101,48 @@ describe('pipeline handler integration', () => {
     assert.equal(wish.createdAt, '2026-06-01T12:00:00.000Z');
   });
 
+  it('Scenario 1a: creates an empty PendingReview wish for manual entry when the AI extraction fails', async () => {
+    const width = 100;
+    const height = 100;
+    const rgba = createRgbaBuffer(width, height, [240, 240, 240, 255]);
+    const letterJpeg = encodeJpeg(width, height, rgba);
+    const uploadId = '550e8400-e29b-41d4-a716-446655440011';
+    const key = `letters/ngo-hope/${uploadId}.jpg`;
+    const s3 = createMockS3Client({
+      objects: { [`wish-tree-letters/${key}`]: letterJpeg },
+    });
+    const rekognition = createMockRekognitionClient([]);
+    const ddb = createMockDynamoDocClient({
+      ngos: { 'ngo-hope': makeTestNgo({ ngoId: 'ngo-hope', city: 'Pune' }) },
+    });
+    const capture = createCaptureSink();
+
+    const run = createHandler({
+      config: makeTestConfig(),
+      logger: createLogger(capture.sink),
+      now: () => new Date('2026-06-01T12:00:00.000Z'),
+      clients: { s3: s3.client, rekognition: rekognition.client, dynamodbDoc: ddb.client },
+      services: {
+        extractWish: async () => {
+          throw Object.assign(new Error('Operation not allowed'), { name: 'ValidationException' });
+        },
+      },
+    });
+
+    await run(makeS3Event([{ key }]), makeLambdaContext(), () => {});
+
+    const wish = ddb.wishes.get(uploadId);
+    assert.ok(wish);
+    assert.equal(wish.status, 'PendingReview');
+    assert.equal(wish.wishText, '');
+    assert.equal(wish.city, 'Pune');
+    assert.equal(wish.originalImageKey, key);
+    assert.ok(s3.storedObjects.get(`wish-tree-redacted/wishes/ngo-hope/${uploadId}.jpg`));
+    const logged = capture.allLines.join('\n');
+    assert.ok(logged.includes('manual entry'));
+    assert.ok(!logged.includes('Operation not allowed'));
+  });
+
   it('Scenario 1b: executes extractWish, redactImage, and getNgo concurrently per letter and supports concurrent handler calls', async () => {
     const started: string[] = [];
     let releaseAll: (() => void) | undefined;
