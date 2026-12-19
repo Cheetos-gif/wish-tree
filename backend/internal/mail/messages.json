@@ -1,0 +1,68 @@
+{
+  "_comment": "Every piece of email text, by key, in English (en) and Hindi (hi). Edit the text here, not in mail.go or layout.html. {name} is replaced with the donor's name. A key without both languages fails the build (go test ./internal/mail).",
+  "brand": { "en": "Wish Tree", "hi": "विश ट्री" },
+  "greeting": { "en": "Hi {name},", "hi": "नमस्ते {name}," },
+  "greeting.noName": { "en": "Hi,", "hi": "नमस्ते," },
+  "sendToNGO": {
+    "en": "Please send or drop off the gift at the NGO below, not to the child, and write the reference on the package.",
+    "hi": "कृपया उपहार नीचे दी गई संस्था को भेजें या वहाँ पहुँचाएँ, बच्चे को नहीं, और पैकेट पर संदर्भ लिखें।"
+  },
+  "label.giftIdea": { "en": "Gift idea", "hi": "उपहार का सुझाव" },
+  "label.sendTo": { "en": "Send the gift to", "hi": "उपहार यहाँ भेजें" },
+  "label.reference": { "en": "Reference for the package", "hi": "पैकेट पर लिखें" },
+  "alt.wish": { "en": "The wish letter, with names hidden", "hi": "इच्छा-पत्र, नाम छिपाकर" },
+  "alt.note": {
+    "en": "The child's thank-you note, with names hidden",
+    "hi": "बच्चे का धन्यवाद-पत्र, नाम छिपाकर"
+  },
+  "footer.why": {
+    "en": "You get this email because you claimed a wish on Wish Tree. Gifts always go to the NGO, never to the child.",
+    "hi": "आपको यह ईमेल इसलिए मिला क्योंकि आपने विश ट्री पर एक इच्छा चुनी। उपहार हमेशा संस्था को जाते हैं, बच्चे को कभी नहीं।"
+  },
+
+  "claim.subject": {
+    "en": "Thank you for claiming a wish on Wish Tree",
+    "hi": "इच्छा चुनने के लिए धन्यवाद"
+  },
+  "claim.preheader": { "en": "Where to send your gift", "hi": "उपहार कहाँ भेजें" },
+  "claim.thanks": {
+    "en": "Thank you for claiming this wish.",
+    "hi": "इस इच्छा को चुनने के लिए धन्यवाद।"
+  },
+  "claim.next": {
+    "en": "We will email you again when the gift reaches the child.",
+    "hi": "उपहार बच्चे तक पहुँचने पर हम आपको फिर ईमेल करेंगे।"
+  },
+
+  "dropOff.subject": { "en": "Where to send your Wish Tree gift", "hi": "अपना उपहार कहाँ भेजें" },
+  "dropOff.preheader": {
+    "en": "The NGO shared its drop-off address",
+    "hi": "संस्था ने अपना पता बताया है"
+  },
+  "dropOff.shared": {
+    "en": "The NGO has shared where to send the gift for the wish you claimed.",
+    "hi": "संस्था ने बताया है कि आपकी चुनी हुई इच्छा का उपहार कहाँ भेजना है।"
+  },
+
+  "delivered.subject": {
+    "en": "Your gift reached the child. Thank you!",
+    "hi": "आपका उपहार बच्चे तक पहुँच गया"
+  },
+  "delivered.preheader": {
+    "en": "Thank you for making a child smile",
+    "hi": "एक बच्चे को मुस्कान देने के लिए धन्यवाद"
+  },
+  "delivered.done": {
+    "en": "The gift you sent for this wish has been delivered.",
+    "hi": "इस इच्छा के लिए भेजा गया आपका उपहार पहुँच गया है।"
+  },
+  "delivered.thanks": {
+    "en": "Thank you for making a child smile this Christmas.",
+    "hi": "इस क्रिसमस एक बच्चे को मुस्कान देने के लिए धन्यवाद।"
+  },
+  "delivered.note": {
+    "en": "The child wrote you a thank-you note.",
+    "hi": "बच्चे ने आपके लिए एक धन्यवाद-पत्र लिखा है।"
+  },
+  "delivered.noteButton": { "en": "See the thank-you note", "hi": "धन्यवाद-पत्र देखें" }
+}
