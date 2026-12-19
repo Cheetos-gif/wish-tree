@@ -101,6 +101,7 @@ export const en = {
       badPassword: 'This password is too weak. See the rules below the box.',
       badCode: 'That code is not right. Check it and try again.',
       expiredCode: 'That code has expired. Ask for a new one.',
+      codeNotSent: "We couldn't send a code to this email. Check the email and try again.",
       tooMany: 'Too many tries. Please wait a few minutes.',
       generic: "We couldn't sign you in. Please try again.",
     },
