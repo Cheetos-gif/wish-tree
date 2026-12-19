@@ -560,6 +560,10 @@ export class WishTreeStack extends Stack {
       }),
     );
 
+    // SSM SecureString with the Gemini API key, created by hand (docs/architecture/ai-pipeline.md).
+    // It sends letter photos outside AWS, so leave it unset for real children's data (#12).
+    const geminiKeyParam = `/wish-tree/${props.stage}/gemini-api-key`;
+
     // AI pipeline stays on Node.js (separate scope).
     const pipelineFn = new nodejs.NodejsFunction(this, 'PipelineFn', {
       entry: path.join(HANDLERS_DIR, 'pipeline.ts'),
@@ -574,6 +578,8 @@ export class WishTreeStack extends Stack {
         ...commonEnv,
         BEDROCK_MODEL_ID: props.bedrockModelId,
         BEDROCK_REGION: props.bedrockRegion,
+        // Gemini fallback for when Bedrock fails (issue #36). Off until this SecureString exists.
+        GEMINI_API_KEY_PARAM: geminiKeyParam,
       },
     });
 
@@ -706,6 +712,20 @@ export class WishTreeStack extends Stack {
           props.bedrockModelId,
         ),
       }),
+    );
+
+    // The Gemini API key, a SecureString under the AWS managed key (its key policy allows SSM
+    // use), so no kms:Decrypt grant. Read only after Bedrock fails.
+    allow(
+      pipelineFn,
+      ['ssm:GetParameter'],
+      [
+        this.formatArn({
+          service: 'ssm',
+          resource: 'parameter',
+          resourceName: geminiKeyParam.slice(1),
+        }),
+      ],
     );
 
     // Pipeline triggers: new letters, and thank-you notes to redact into the public bucket
