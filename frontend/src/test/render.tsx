@@ -153,8 +153,8 @@ export function renderApp(path: string, opts: RenderOptions = {}) {
 }
 
 /**
- * Runs axe on the page. Colour contrast is left out: jsdom does not compute styles, so it is
- * checked by hand against the Tailwind palette instead (see README).
+ * Runs axe on the page. Colour contrast is left out: jsdom does not compute styles. It is
+ * checked in a real browser by `pnpm test:contrast` (frontend/e2e/contrast.mjs) instead.
  */
 export async function expectNoAxeViolations(node: Element = document.body) {
   const results = await axe.run(node, {

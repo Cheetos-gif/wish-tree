@@ -28,6 +28,7 @@ Checks (the root`pnpm-lock.yaml` is the only lockfile):
 - `pnpm test:tooling`: tests for the Node scripts in `scripts/`.
 - `pnpm test:go`: `gofmt`, `go vet`, `golangci-lint` (if installed) and `go test -race ./...` for `backend/`. Without a C compiler it fails and points to `make check`.
 - `pnpm check:generated`: fails if the generated API types are out of date with the spec. It generates into a temporary folder and never changes your checkout.
+- `pnpm test:contrast`: runs axe's colour-contrast rule in a real Chromium on every page of the web app, in English and Hindi, in normal and error states (about 2.5 minutes). It needs no AWS or Docker: it starts the app itself with a fake sign-in and fake API answers. Run it after any change to the colours in `tailwind.config.js` or to a component's text colours. It is not part of `pnpm check`, because it needs a browser; use `--lang=en` or `--only=board` to run less.
 - `pnpm --filter @wish-tree/infra synth:check`: synthesizes a `dev` and a `prod` stack with placeholder settings, no AWS account needed. Builds the Go binaries, runs cdk-nag (AwsSolutions) and fails on any unacknowledged finding or on a resource name the two stages would share.
 - `pnpm check`: build, lint, tests, tooling tests, Go checks and the generated-types check together.
 
@@ -39,6 +40,7 @@ Which check to run for which change:
 | Infra change                | `pnpm --filter @wish-tree/infra synth:check`    |
 | Spec change                 | `pnpm gen:api` then `pnpm check`                |
 | Frontend only               | `pnpm --filter @wish-tree/frontend test`        |
+| Colour or text style change | `pnpm test:contrast`                            |
 | Backend only                | `pnpm test:go`                                  |
 | Docs only                   | `pnpm exec prettier --check .`                  |
 
