@@ -22,15 +22,24 @@ import { chromium } from 'playwright';
 import { buildApp, serveApp, startApi } from './app.mjs';
 
 // Scores from 0 to 1. Raise them when the app gets better; never lower one to make a change pass.
-// Performance is where the app stood when this check was added (December 2026: the wish board
-// scored 58 on CI, from layout shift and script time), with room for a busy runner.
+// Performance: 0.5 when this check was added (the wish board scored 58 to 84 on CI, from layout
+// shift and script time). Raised to 0.85 in December 2026 once those were fixed and the median
+// of three runs scored 100 (board), 92 (a wish) and 98 (sign-in) on CI, with room for a busy
+// runner.
 const THRESHOLDS = {
-  performance: 0.5,
+  performance: 0.85,
   accessibility: 1,
   'best-practices': 0.95,
   seo: 0.9,
 };
 const PAGES = ['/', '/wishes/w1', '/sign-in'];
+const METRICS = [
+  ['first-contentful-paint', 'FCP'],
+  ['largest-contentful-paint', 'LCP'],
+  ['total-blocking-time', 'TBT'],
+  ['cumulative-layout-shift', 'CLS'],
+  ['speed-index', 'SI'],
+];
 
 const args = Object.fromEntries(
   process.argv.slice(2).map((a) => {
@@ -102,6 +111,34 @@ async function startChrome(profile) {
 
 const pct = (score) => (score === null ? ' n/a' : String(Math.round(score * 100)).padStart(4));
 
+/** The run with the median performance score. */
+function medianRun(lhrs) {
+  const sorted = [...lhrs].sort(
+    (a, b) => (a.categories.performance?.score ?? 0) - (b.categories.performance?.score ?? 0),
+  );
+  return sorted[Math.floor((sorted.length - 1) / 2)];
+}
+
+const nodeName = (node) =>
+  String(node?.selector || node?.nodeLabel || node?.snippet || 'unknown element').slice(0, 90);
+
+/** The metrics, the elements that moved and the slowest scripts of one run, as lines. */
+function details(lhr, origin) {
+  const lines = [];
+  const metric = ([id, label]) => `${label} ${lhr.audits[id]?.displayValue ?? 'n/a'}`;
+  lines.push(`    ${METRICS.map(metric).join(' · ')}`);
+  const shifts = lhr.audits['layout-shifts']?.details?.items ?? [];
+  for (const item of shifts.slice(0, 5)) {
+    lines.push(`    shift ${Number(item.score ?? 0).toFixed(3)}  ${nodeName(item.node)}`);
+  }
+  const scripts = lhr.audits['bootup-time']?.details?.items ?? [];
+  for (const item of scripts.slice(0, 3)) {
+    const url = String(item.url ?? '').replace(origin, '');
+    lines.push(`    script ${Math.round(item.total ?? 0)} ms  ${url}`);
+  }
+  return lines;
+}
+
 const work = await mkdtemp(path.join(tmpdir(), 'wish-tree-lighthouse-'));
 const api = await startApi();
 let web;
@@ -114,6 +151,7 @@ try {
   chrome = await startChrome(path.join(work, 'profile'));
 
   const pages = PAGES.filter((p) => !args.only || p.includes(args.only));
+  const runs = Math.max(1, Number(args.runs ?? 3) || 3);
   const names = Object.keys(THRESHOLDS);
   console.log(`\n${'page'.padEnd(14)}${names.map((n) => n.slice(0, 6).padStart(8)).join('')}`);
   console.log(
@@ -121,17 +159,23 @@ try {
   );
   const problems = [];
   for (const route of pages) {
-    const result = await lighthouse(`${web.origin}${route}`, {
-      port: chrome.port,
-      output: 'json',
-      logLevel: 'error',
-      onlyCategories: names,
-    });
-    if (!result) throw new Error(`Lighthouse returned nothing for ${route}`);
-    const { lhr } = result;
-    if (lhr.runtimeError) throw new Error(`${route}: ${lhr.runtimeError.message}`);
+    const lhrs = [];
+    for (let i = 0; i < runs; i++) {
+      const result = await lighthouse(`${web.origin}${route}`, {
+        port: chrome.port,
+        output: 'json',
+        logLevel: 'error',
+        onlyCategories: names,
+      });
+      if (!result) throw new Error(`Lighthouse returned nothing for ${route}`);
+      if (result.lhr.runtimeError) throw new Error(`${route}: ${result.lhr.runtimeError.message}`);
+      lhrs.push(result.lhr);
+    }
+    const lhr = medianRun(lhrs);
     const row = names.map((n) => pct(lhr.categories[n]?.score ?? null).padStart(8)).join('');
-    console.log(`${route.padEnd(14)}${row}`);
+    const all = lhrs.map((r) => pct(r.categories.performance?.score ?? null).trim()).join(', ');
+    console.log(`${route.padEnd(14)}${row}   (performance runs: ${all})`);
+    console.log(details(lhr, web.origin).join('\n'));
     for (const name of names) {
       const category = lhr.categories[name];
       const score = category?.score ?? 0;
@@ -153,6 +197,7 @@ try {
   await chrome?.stop();
   await web?.close();
   await api.close();
-  await rm(work, { recursive: true, force: true });
+  // Chromium can still be writing to its profile for a moment after it exits.
+  await rm(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
 process.exit(failed ? 1 : 0);

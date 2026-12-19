@@ -12,12 +12,12 @@ import App from './App';
 import { ApiProvider } from './api/ApiProvider';
 import { createApiClient } from './api/client';
 import { AuthProvider } from './auth/AuthProvider';
-import { createCognitoAuth } from './auth/cognito';
+import { createLazyCognitoAuth } from './auth/lazyCognito';
 import { unconfiguredAuth } from './auth/unconfigured';
 import { config } from './config';
 import { createQueryClient } from './lib/queryClient';
 import { captureInstallPrompt } from './pwa/install';
-import { registerServiceWorker } from './pwa/register';
+import { registerServiceWorker, whenFirstScreenSettled } from './pwa/register';
 
 import type { AuthService } from './auth/types';
 
@@ -34,7 +34,7 @@ async function bootstrap() {
     auth = local;
     onUnauthorized = () => local.invalidate();
   } else {
-    auth = config.userPoolId && config.clientId ? createCognitoAuth() : unconfiguredAuth;
+    auth = config.userPoolId && config.clientId ? createLazyCognitoAuth() : unconfiguredAuth;
   }
   const api = createApiClient({
     baseUrl: config.apiUrl,
@@ -57,7 +57,12 @@ async function bootstrap() {
     </StrictMode>,
   );
 
-  if (import.meta.env.PROD || __SW_IN_DEV__) registerServiceWorker();
+  if (import.meta.env.PROD || __SW_IN_DEV__) {
+    whenFirstScreenSettled(() => registerServiceWorker(), {
+      now: () => queryClient.isFetching() > 0,
+      subscribe: (onChange) => queryClient.getQueryCache().subscribe(onChange),
+    });
+  }
 }
 
 void bootstrap();

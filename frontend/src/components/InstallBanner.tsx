@@ -14,7 +14,7 @@ export default function InstallBanner() {
   return (
     <section
       aria-label={ios ? t('pwa.iosTitle') : t('pwa.installTitle')}
-      className="border-t border-pine/20 bg-pine-50 px-4 py-3"
+      className="sticky bottom-0 z-40 border-t border-pine/20 bg-pine-50 px-4 py-3"
     >
       <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-3">
         <div className="mr-auto">
