@@ -18,6 +18,7 @@ Workspaces: `shared`, `frontend`, `backend` (Go, plus one Node file), `infra` (C
    - A prod deploy, a delete (`cdk destroy`, bucket or table removal, DNS record removal), and any spend-limit or plan change need an explicit yes from the owner in the current session.
    - Never print or commit credentials. Never create access keys. Sign in with `aws login`.
    - Stay inside the project account and region. Never run a command against another account.
+   - Merging to `main` deploys the dev stack and the web app by itself (`.github/workflows/deploy.yml`), after the `check` workflow passes on that commit. Do not deploy by hand for a normal change. Open a pull request.
 4. **Never commit a secret.** `.env` is ignored. Use `.env.example` for new settings.
 5. **Never force-push a shared branch.**
 
