@@ -165,7 +165,7 @@ func (s *Service) SendDropOff(ctx context.Context, job DropOffJob) error {
 	}
 	if err := s.mailer.Send(ctx, mail.DropOffUpdate(mail.DropOffDetails{
 		To: donor.Email, DonorName: donor.Name, WishID: w.WishID, WishText: w.WishText,
-		NGOName: n.Name, NGOAddress: n.Address,
+		NGOName: n.Name, NGOAddress: n.Address, ImageURL: deref(w.RedactedImageURL),
 	})); err != nil {
 		// No recipient, subject or body in the error: they hold personal data.
 		return fmt.Errorf("send drop-off email for wish %s: %w", w.WishID, err)
