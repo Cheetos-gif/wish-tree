@@ -1,0 +1,88 @@
+# Deploys the web app to Amplify Hosting when frontend code reaches main.
+# AWS access uses GitHub OIDC: no stored keys. The role is limited to this repo's main branch
+# and to reading the stack outputs and deploying to one Amplify branch.
+# The backend and the rest of the stack are deployed with `pnpm run deploy` (see README).
+name: deploy-frontend
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'frontend/**'
+      - 'shared/**'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/deploy-frontend.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-frontend
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-southeast-2
+  STACK_NAME: WishTree-dev
+  AMPLIFY_APP_ID: d2odpkg7ro7n0k
+  AMPLIFY_BRANCH: main
+  DEPLOY_ROLE_ARN: arn:aws:iam::936274645053:role/wish-tree-github-deploy
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      # The VITE_* values come from the deployed stack, so no config lives in the repo.
+      - name: Read stack outputs
+        run: |
+          out() {
+            aws cloudformation describe-stacks --stack-name "$STACK_NAME" \
+              --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text
+          }
+          {
+            echo "VITE_AWS_REGION=$AWS_REGION"
+            echo "VITE_API_URL=$(out ApiUrl)"
+            echo "VITE_COGNITO_USER_POOL_ID=$(out UserPoolId)"
+            echo "VITE_COGNITO_CLIENT_ID=$(out UserPoolClientId)"
+            echo "VITE_CDN_URL=$(out CdnUrl)"
+          } >> "$GITHUB_ENV"
+
+      - run: pnpm --filter @wish-tree/shared build
+      - run: pnpm --filter @wish-tree/frontend build
+
+      - name: Deploy to Amplify
+        run: |
+          (cd frontend/dist && zip -qr "$RUNNER_TEMP/web.zip" .)
+          job=$(aws amplify create-deployment --app-id "$AMPLIFY_APP_ID" --branch-name "$AMPLIFY_BRANCH" --output json)
+          jobId=$(echo "$job" | jq -r .jobId)
+          curl --fail -sS -X PUT -H "Content-Type: application/zip" \
+            --data-binary "@$RUNNER_TEMP/web.zip" "$(echo "$job" | jq -r .zipUploadUrl)"
+          aws amplify start-deployment --app-id "$AMPLIFY_APP_ID" --branch-name "$AMPLIFY_BRANCH" --job-id "$jobId" > /dev/null
+          for _ in $(seq 1 40); do
+            status=$(aws amplify get-job --app-id "$AMPLIFY_APP_ID" --branch-name "$AMPLIFY_BRANCH" --job-id "$jobId" --query job.summary.status --output text)
+            echo "Amplify deployment: $status"
+            [ "$status" = SUCCEED ] && exit 0
+            [ "$status" = FAILED ] || [ "$status" = CANCELLED ] && exit 1
+            sleep 6
+          done
+          echo "Timed out waiting for Amplify" && exit 1
