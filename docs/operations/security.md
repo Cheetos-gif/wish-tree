@@ -1,6 +1,6 @@
 # Security review
 
-> **In short:** every synth runs cdk-nag, a checker for AWS security rules. We fixed most findings and accepted a few, each with a written reason. The app side has a strict Content Security Policy, private originals and logs without personal data.
+> **In short:** every synth runs cdk-nag, a checker for AWS security rules. We fixed most findings and accepted a few, each with a written reason. The app side has a strict Content Security Policy, private originals and logs without personal data. Letters are processed in Sydney, outside India; whether that is allowed is still open.
 >
 > **Next:** [data and privacy](../architecture/data-and-privacy.md) · [the web app's security](../architecture/web-app.md)
 
@@ -26,6 +26,16 @@
 | S1 (log bucket) | The access-log bucket doesn't log itself                                                                           |
 
 IAM Access Analyzer `validate-policy` found nothing in the 19 inline role policies of `WishTree-dev` (19 Dec 2026). Run it again after any IAM change and before a `prod` deploy: [check the IAM policies](deploy.md#check-the-iam-policies). Uploads are capped at 10 MB by the presigned POST policy. The browser strips EXIF and resizes photos, but only the web app does this: the presigned POST still accepts any JPEG or PNG up to 10 MB from anyone holding a form. If a second client ever uploads, bring back a server-side check (issue #21).
+
+## Where letters are processed
+
+On the current account, children's letters are stored and processed in **Asia Pacific (Sydney) `ap-southeast-2`, outside India**. The letters bucket, the pipeline Lambda, Rekognition (face detection), Bedrock (reading the letter, `amazon.nova-pro-v1:0` as a plain in-region model id) and the DynamoDB tables all run there.
+
+This is a limit of the account, not a choice: a "Sign up for AWS (new)" project is locked to Sydney for India and has no cross-region features, so `ap-south-1` and Bedrock `in.` or `apac.` inference profiles can't be used ([AWS account limits](aws-account.md)).
+
+**Still open (issue #12):** whether processing in Sydney is acceptable under India's Digital Personal Data Protection Act (DPDP). Decide this before real children's letters are uploaded; until then, use sample data only. If India-only processing is a hard rule, activate advanced features on the account to choose `ap-south-1` (Mumbai), and pick a model offered in-region there or through an `in.` inference profile, which routes only between Mumbai and Hyderabad. `apac.` and `global.` profiles may send letters to other countries.
+
+In general: letters are processed in `WISH_TREE_REGION`, and Bedrock runs in `BEDROCK_REGION` (default: the same region), or anywhere in a cross-region profile's geography.
 
 ## Where the other security rules are
 
