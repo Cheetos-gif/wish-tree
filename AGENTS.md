@@ -55,6 +55,7 @@ Stay inside the area you were asked to change. Touching another owner's paths ad
 - **Accessibility:** every page has an axe test. Keep labels, focus order and 44px touch targets.
 - **Strings:** every user-visible string lives in `frontend/src/i18n/en.ts` and `hi.ts`. A missing Hindi key fails the build.
 - **Formatting:** `pnpm format`. Never hand-format.
+- **Diagrams:** no ASCII diagrams. Use Mermaid code blocks for flows, sequences and lifecycles, and SVG files in `docs/assets/` for the architecture and anything in the README.
 - **New API route:** add the route with its `operationId` to `openapi/openapi.yaml`, then `pnpm gen:api`, then `backend/cmd/<operationId>/main.go`, then `apiFunctions` in `infra/lib/wish-tree-stack.ts`. Grant only the actions the handler calls, on the resources it uses. Add handler tests, then run `pnpm check` and `synth:check`. [All six steps](docs/development/conventions.md#adding-an-api-route).
 - **Issues:** each carries a severity label from `P0-blocker` to `P3-low` and one `area:` label.
 
