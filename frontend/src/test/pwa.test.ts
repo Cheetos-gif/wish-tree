@@ -1,9 +1,10 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-const frontend = fileURLToPath(new URL('../../', import.meta.url));
-const publicDir = `${frontend}public`;
+// Vitest runs from frontend/. In jsdom, import.meta.url is not a file URL.
+const frontend = process.cwd();
+const publicDir = join(frontend, 'public');
 
 interface ManifestIcon {
   src: string;
@@ -26,8 +27,10 @@ interface Manifest {
   shortcuts: { name: string; url: string; icons?: ManifestIcon[] }[];
 }
 
-const manifest = JSON.parse(readFileSync(`${publicDir}/manifest.webmanifest`, 'utf8')) as Manifest;
-const indexHtml = readFileSync(`${frontend}index.html`, 'utf8');
+const manifest = JSON.parse(
+  readFileSync(join(publicDir, 'manifest.webmanifest'), 'utf8'),
+) as Manifest;
+const indexHtml = readFileSync(join(frontend, 'index.html'), 'utf8');
 
 /** Width and height from a PNG's IHDR chunk. */
 function pngSize(path: string): [number, number] {
@@ -59,16 +62,16 @@ describe('web app manifest and icons', () => {
   it('points every icon at a file of the size it claims', () => {
     const icons = [...manifest.icons, ...manifest.shortcuts.flatMap((s) => s.icons ?? [])];
     for (const icon of icons) {
-      const path = `${publicDir}${icon.src}`;
+      const path = join(publicDir, icon.src);
       expect(existsSync(path), icon.src).toBe(true);
       if (icon.type === 'image/png') {
         const [w, h] = icon.sizes.split('x').map(Number);
         expect(pngSize(path), icon.src).toEqual([w, h]);
       }
     }
-    expect(pngSize(`${publicDir}/apple-touch-icon.png`)).toEqual([180, 180]);
+    expect(pngSize(join(publicDir, 'apple-touch-icon.png'))).toEqual([180, 180]);
     // An ICO starts with reserved 0, then type 1.
-    expect([...readFileSync(`${publicDir}/favicon.ico`).subarray(0, 4)]).toEqual([0, 0, 1, 0]);
+    expect([...readFileSync(join(publicDir, 'favicon.ico')).subarray(0, 4)]).toEqual([0, 0, 1, 0]);
   });
 
   it('only offers shortcuts to pages the app has', () => {
