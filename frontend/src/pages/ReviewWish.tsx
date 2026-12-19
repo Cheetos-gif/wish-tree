@@ -178,6 +178,7 @@ export default function ReviewWish() {
       </Link>
       <PageTitle title={title}>{title}</PageTitle>
       <p className="max-w-prose text-ink-soft">{t('review.intro')}</p>
+      {!wish.wishText && <Notice tone="warning">{t('review.manualEntry')}</Notice>}
 
       <div className="grid gap-6 md:grid-cols-2">
         <section aria-labelledby="original-title" className="card space-y-3">

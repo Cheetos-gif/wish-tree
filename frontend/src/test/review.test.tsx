@@ -92,4 +92,37 @@ describe('reviewing a letter', () => {
     );
     expect(calls.filter((c) => c.method !== 'GET')).toHaveLength(0);
   });
+
+  it('asks staff to type the wish when the computer could not read the letter', async () => {
+    // What the pipeline writes when AI extraction fails: no text, age, idea or price.
+    const unread = {
+      ...pendingWish,
+      wishText: '',
+      childAge: undefined,
+      giftIdea: undefined,
+      giftPrice: undefined,
+    };
+    const { user, calls } = renderApp('/ngo/wishes/w1/review', {
+      session: makeSession('ngo'),
+      routes: { ...routes, 'GET /ngo/wishes/:wishId': () => ({ data: unread }) },
+    });
+
+    expect(await screen.findByText(/The computer could not read this letter/)).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Wish, with names removed'), 'I would like a football.');
+    await user.click(screen.getByRole('button', { name: 'Publish wish' }));
+
+    expect(await screen.findByText('Published. Donors can see this wish now.')).toBeInTheDocument();
+    const writes = calls.filter((c) => c.method !== 'GET');
+    expect(writes.map((c) => `${c.method} ${c.path}`)).toEqual([
+      'PUT /wishes/w1/review',
+      'POST /wishes/w1/approve',
+    ]);
+    expect(writes[0]?.body).toMatchObject({ wishText: 'I would like a football.' });
+  });
+
+  it('does not show the manual-entry notice when the computer read the letter', async () => {
+    renderApp('/ngo/wishes/w1/review', { session: makeSession('ngo'), routes });
+    await screen.findByLabelText('Wish, with names removed');
+    expect(screen.queryByText(/The computer could not read this letter/)).not.toBeInTheDocument();
+  });
 });

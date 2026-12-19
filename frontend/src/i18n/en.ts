@@ -242,6 +242,8 @@ export const en = {
     title: 'Check this letter',
     intro:
       'Compare the letter with what donors will see. Fix anything the computer got wrong, then publish.',
+    manualEntry:
+      'The computer could not read this letter. Read the original, type the wish below, and fix the city, age and gift. Leave out names and addresses.',
     original: 'Original letter',
     originalPrivate: 'Only your NGO can see this photo.',
     originalAlt: "Original photo of the child's letter",
