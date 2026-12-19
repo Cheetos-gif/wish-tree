@@ -129,6 +129,7 @@ const BASE_API = {
   'GET /me/wishes/:id': () => ({ data: donorWish('w1') }),
   'GET /ngo/profile': () => ({ data: profile }),
   'PUT /ngo/profile': () => ({ data: profile, notifiedDonors: 3 }),
+  'GET /push/config': () => ({ data: { enabled: true, publicKey: `B${'A'.repeat(86)}` } }),
   'GET /ngo/wishes': ({ query }) => {
     const n =
       { PendingReview: 3, Open: 2, Claimed: 1, GiftReceived: 0, Delivered: 2 }[
@@ -454,6 +455,14 @@ const CASES = [
     },
   },
   { id: 'ngo-profile-not-linked', path: '/ngo/profile', auth: 'ngoNoOrg' },
+  { id: 'notifications-donor', path: '/notifications', auth: 'donor' },
+  { id: 'notifications-ngo', path: '/notifications', auth: 'ngo' },
+  {
+    id: 'notifications-off',
+    path: '/notifications',
+    auth: 'donor',
+    api: { 'GET /push/config': () => ({ data: { enabled: false } }) },
+  },
   { id: 'ngo-opens-donor-page', path: '/my-wishes', auth: 'ngo' },
 ].filter((c) => !args.only || c.id.includes(args.only));
 

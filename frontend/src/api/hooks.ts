@@ -37,6 +37,7 @@ export const keys = {
   ngoCount: (status: ApiWishStatus) => ['ngo', 'count', status] as const,
   ngoWish: (id: string) => ['ngo', 'wish', id] as const,
   profile: ['ngo', 'profile'] as const,
+  pushConfig: ['push', 'config'] as const,
 };
 
 const nextCursor = (meta: PageMeta) => (meta.hasNext ? meta.nextCursor : undefined);
@@ -249,5 +250,18 @@ export function useUpdateStatus(wishId: string) {
         (r) => r.data,
       ),
     onSuccess: (r) => afterNgoChange(qc, r.wish),
+  });
+}
+
+/* ---------- push notifications ---------- */
+
+/** Whether this server sends push notifications, and its public key. */
+export function usePushConfig(enabled = true) {
+  const api = useApi();
+  return useQuery({
+    queryKey: keys.pushConfig,
+    enabled,
+    staleTime: 10 * 60_000,
+    queryFn: ({ signal }) => call(api.GET('/push/config', { signal })).then((r) => r.data),
   });
 }

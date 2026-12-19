@@ -49,10 +49,11 @@ USER wish
 
 # Vite dev server. frontend/src and shared/src are bind-mounted read-only by compose.yaml.
 # Configs are copied (owned by UID 1000) because Vite writes a temporary module beside
-# vite.config.ts; changing them needs `make up` to rebuild.
+# vite.config.ts; changing them needs `make up` to rebuild. vite.sw.ts is the service
+# worker plugin that vite.config.ts imports.
 FROM node-deps AS web-dev
 COPY --chown=1000:1000 frontend/index.html frontend/tsconfig.json frontend/vite.config.ts \
-    frontend/postcss.config.js frontend/tailwind.config.js frontend/
+    frontend/vite.sw.ts frontend/postcss.config.js frontend/tailwind.config.js frontend/
 COPY --chown=1000:1000 docker/local/ docker/local/
 COPY --chown=1000:1000 shared/src/ shared/src/
 COPY --chown=1000:1000 frontend/src/ frontend/src/

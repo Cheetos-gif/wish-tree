@@ -52,7 +52,8 @@ describe('uploading letters', () => {
     expect(await screen.findByText('notes.pdf is not a JPEG or PNG photo.')).toBeInTheDocument();
     expect(screen.getByText(/huge\.jpg is too big/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Upload/ })).toBeNull();
-    expect(calls).toHaveLength(0);
+    // Only the menu's push settings check, which every signed-in page makes.
+    expect(calls.filter((c) => c.path !== '/push/config')).toHaveLength(0);
   });
 
   it('keeps a failed photo so it can be tried again', async () => {

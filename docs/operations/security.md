@@ -1,6 +1,6 @@
 # Security review
 
-> **In short:** every synth runs cdk-nag, a checker for AWS security rules. We fixed most findings and accepted a few, each with a written reason. The app side has a strict Content Security Policy, private originals and logs without personal data. Letters are processed in Sydney, outside India; whether that is allowed is still open.
+> **In short:** every synth runs cdk-nag, a checker for AWS security rules. We fixed most findings and accepted a few, each with a written reason. The app side has a strict Content Security Policy, private originals and logs without personal data. Letters are processed in Sydney, outside India, so the hackathon uses sample data only; India-only hosting is future work.
 >
 > **Next:** [data and privacy](../architecture/data-and-privacy.md) · [the web app's security](../architecture/web-app.md)
 
@@ -33,9 +33,19 @@ On the current account, children's letters are stored and processed in **Asia Pa
 
 This is a limit of the account, not a choice: a "Sign up for AWS (new)" project is locked to Sydney for India and has no cross-region features, so `ap-south-1` and Bedrock `in.` or `apac.` inference profiles can't be used ([AWS account limits](aws-account.md)).
 
-**Still open (issue #12):** whether processing in Sydney is acceptable under India's Digital Personal Data Protection Act (DPDP). Decide this before real children's letters are uploaded; until then, use sample data only. If India-only processing is a hard rule, activate advanced features on the account to choose `ap-south-1` (Mumbai), and pick a model offered in-region there or through an `in.` inference profile, which routes only between Mumbai and Hyderabad. `apac.` and `global.` profiles may send letters to other countries.
+**Decision (issue #12, 19 December 2026):**
+
+- **Sample data only for the hackathon.** The dev stage holds made-up NGOs, children and letters (`scripts/seed-demo.sh`). Don't upload a real child's letter to it.
+- **Processing stays in Sydney.** The account keeps its one region. Sydney is fine for made-up letters. Whether India's Digital Personal Data Protection Act (DPDP) allows real children's letters to be processed there is not decided, and doesn't need to be while the data is made up.
+- **India-only hosting is future work.** This account is locked to Sydney. Before real letters are uploaded, use an account that can choose `ap-south-1` (Mumbai), for example by activating advanced features, and pick a model offered in-region there or through an `in.` inference profile, which routes only between Mumbai and Hyderabad. `apac.` and `global.` profiles may send letters to other countries.
 
 In general: letters are processed in `WISH_TREE_REGION`, and Bedrock runs in `BEDROCK_REGION` (default: the same region), or anywhere in a cross-region profile's geography.
+
+### The Gemini fallback sends letters outside AWS
+
+Issue #36 adds a fallback reader for when Bedrock fails: the pipeline sends the letter photo to Google's Gemini Flash instead. That photo leaves AWS and goes to Google, which decides where it is processed. It is off by default. It runs only when Bedrock fails and only when its API key is stored as a SecureString in SSM Parameter Store for that stage.
+
+Keep it off for real children's letters: don't store the key for a stage that holds them. With sample data it may be on.
 
 ## Sign-in tokens
 

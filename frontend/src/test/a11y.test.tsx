@@ -14,6 +14,7 @@ import {
 import { expectNoAxeViolations, makeSession, renderApp } from './render';
 
 const routes = {
+  'GET /push/config': () => ({ data: { enabled: false } }),
   'GET /wishes': () => page([openWish, secondWish]),
   'GET /wishes/:wishId': () => ({ data: openWish }),
   'GET /me/wishes': () => page([donorWish]),
@@ -42,6 +43,7 @@ const pages: [string, string, Session | null, string][] = [
   ['review', '/ngo/wishes/w1/review', ngo, 'Check this letter'],
   ['manage a claimed wish', '/ngo/wishes/w9', ngo, ''],
   ['NGO profile', '/ngo/profile', ngo, ''],
+  ['notifications', '/notifications', donor, 'Notifications'],
   ['not found', '/no-such-page', null, ''],
   ['NGO page as a donor', '/ngo', donor, 'This page is for NGO staff'],
   ['donor page as NGO staff', '/my-wishes', ngo, 'This page is for donors'],

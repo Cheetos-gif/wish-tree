@@ -64,7 +64,7 @@ Stay inside the area you were asked to change. Touching another owner's paths ad
 - **AI pipeline:** implemented in `backend/src/handlers/pipeline/` (owner: @RK-NerdyBirdy). It must skip upload ids that start with `demo-`. It reads handwriting with Bedrock vision. Textract is not used. [The AI pipeline](docs/architecture/ai-pipeline.md).
 - **Deployed:** the `dev` stage only, no `prod` yet. Account, region and the pieces outside the stack (DNS, OIDC roles, SSM config): [the live dev stage](docs/operations/live-dev-stage.md).
 - **CloudFront** is blocked until AWS verifies the account (issue #28). Keep `CDN_MODE=api` in the SSM config until then. [AWS account limits](docs/operations/aws-account.md).
-- **Demo data:** `scripts/seed-demo.sh` fills a deployed stack with sample data. Use it for demos and NGO staff linking.
+- **Demo data:** `scripts/seed-demo.sh` fills a deployed stack with sample data. Use it for demos and NGO staff linking. Never upload a real child's letter: letters are processed in Sydney, outside India, and India-only hosting is future work ([where letters are processed](docs/operations/security.md#where-letters-are-processed)).
 
 ## Docs map
 

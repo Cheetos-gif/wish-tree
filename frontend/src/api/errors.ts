@@ -53,6 +53,11 @@ export async function call<T>(request: Promise<FetchResult<T>>): Promise<T> {
   );
 }
 
+/** Like call, for answers with no body (204 No Content). */
+export async function callEmpty(request: Promise<FetchResult<unknown>>): Promise<void> {
+  await call(request.then((r) => (r.response.ok ? { ...r, data: r.data ?? null } : r)));
+}
+
 export const isFailure = (e: unknown, code: FailureCode): boolean =>
   e instanceof ApiFailure && e.code === code;
 
