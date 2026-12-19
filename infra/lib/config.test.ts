@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { bedrockModelArns, readConfig, stackName } from './config';
-import { appSecurityHeaders, contentSecurityPolicy } from './security-headers';
+import { SPA_REWRITE_SOURCE, appSecurityHeaders, contentSecurityPolicy } from './security-headers';
 
 const base = {
   SES_SENDER_EMAIL: 'sender@example.com',
@@ -71,6 +71,11 @@ describe('readConfig', () => {
     ],
     ['eu. profile in ap-south-1', { ...base, BEDROCK_MODEL_ID: 'eu.anthropic.m-v1:0' }, /eu\./],
     ['jp. profile in ap-south-1', { ...base, BEDROCK_MODEL_ID: 'jp.anthropic.m-v1:0' }, /jp\./],
+    [
+      'a VAPID private key as the public key',
+      { ...base, VAPID_PUBLIC_KEY: 'A'.repeat(43) },
+      /VAPID/,
+    ],
   ] as const) {
     it(`rejects ${name}`, () => {
       assert.throws(() => readConfig(env), message);
@@ -101,6 +106,7 @@ describe('readConfig', () => {
       { ...base, BEDROCK_MODEL_ID: 'global.anthropic.m-v1:0', BEDROCK_REGION: 'sa-east-1' },
     ],
     ['plain model id anywhere', { ...base, BEDROCK_REGION: 'eu-west-1' }],
+    ['a VAPID public key', { ...base, VAPID_PUBLIC_KEY: 'B' + 'x'.repeat(86) }],
   ] as const) {
     it(`accepts ${name}`, () => {
       assert.doesNotThrow(() => readConfig(env));
@@ -146,9 +152,40 @@ describe('security headers', () => {
     assert.match(csp, /frame-ancestors 'none'/);
     assert.match(
       csp,
-      /connect-src 'self' https:\/\/api\.example\.com https:\/\/cognito-idp\.ap-south-1\.amazonaws\.com https:\/\/letters/,
+      /connect-src 'self' https:\/\/api\.example\.com https:\/\/cognito-idp\.ap-south-1\.amazonaws\.com https:\/\/cdn\.example\.net https:\/\/letters/,
     );
     assert.match(csp, /img-src 'self' blob: https:\/\/cdn\.example\.net https:\/\/letters/);
+    assert.match(csp, /worker-src 'self';/);
+    assert.match(csp, /manifest-src 'self';/);
+  });
+
+  it('never caches the service worker and serves the manifest as JSON', () => {
+    const yaml = appSecurityHeaders(origins);
+    assert.match(
+      yaml,
+      /- pattern: "sw\.js"\n {4}headers:\n {6}- key: "Cache-Control"\n {8}value: "no-cache"\n {6}- key: "Service-Worker-Allowed"\n {8}value: "\/"/,
+    );
+    assert.match(
+      yaml,
+      /- pattern: "\*\.webmanifest"\n {4}headers:\n {6}- key: "Content-Type"\n {8}value: "application\/manifest\+json"/,
+    );
+  });
+
+  it('rewrites app routes to index.html but serves static files as they are', () => {
+    const rewrites = new RegExp(SPA_REWRITE_SOURCE.slice(2, -2));
+    for (const route of ['/', '/ngo/wishes/abc', '/wishes/w1/status', '/offline', '/a.unknown']) {
+      assert.ok(rewrites.test(route), `${route} should get index.html`);
+    }
+    for (const file of [
+      '/manifest.webmanifest',
+      '/sw.js',
+      '/favicon.ico',
+      '/favicon.svg',
+      '/icons/icon-512.png',
+      '/assets/index-abc123.js',
+    ]) {
+      assert.ok(!rewrites.test(file), `${file} should be served as a file`);
+    }
   });
 
   it('writes Amplify customHeaders YAML for every path', () => {

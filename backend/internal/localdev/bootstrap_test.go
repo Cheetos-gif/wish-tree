@@ -342,7 +342,7 @@ func TestBootstrapCreatesResourcesAndSeeds(t *testing.T) {
 	if err := e.run(t); err != nil {
 		t.Fatal(err)
 	}
-	if len(e.ddb.created) != 3 {
+	if len(e.ddb.created) != 4 {
 		t.Errorf("tables %v", e.ddb.created)
 	}
 	wishes := e.ddb.tables[WishesTable]
@@ -517,7 +517,7 @@ func TestLocalTablesFileMatchesPlan(t *testing.T) {
 		projections["donorId-claimedAt-index"] != ddbtypes.ProjectionTypeInclude || includes["donorId-claimedAt-index"] != 12 {
 		t.Errorf("projections %v includes %v", projections, includes)
 	}
-	if hashKey(&w) != "wishId" || len(byName) != 3 {
+	if hashKey(&w) != "wishId" || len(byName) != 4 || hashKey(ptr(byName[PushTable])) != "userId" {
 		t.Errorf("tables %v", byName)
 	}
 }

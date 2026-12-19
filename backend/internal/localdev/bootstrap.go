@@ -236,8 +236,8 @@ func loadTables(file string) ([]dynamodb.CreateTableInput, error) {
 	if err := json.Unmarshal(raw, &f); err != nil {
 		return nil, fmt.Errorf("parse table definitions %s: %w", filepath.Base(file), err)
 	}
-	if len(f.Tables) != 3 {
-		return nil, fmt.Errorf("table definitions: want 3 tables, got %d", len(f.Tables))
+	if len(f.Tables) != 4 {
+		return nil, fmt.Errorf("table definitions: want 4 tables, got %d", len(f.Tables))
 	}
 	return f.Tables, nil
 }
@@ -247,7 +247,7 @@ func (b *bootstrapper) ensureTables(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	want := map[string]bool{b.cfg.Tables.Wishes: true, b.cfg.Tables.NGOs: true, b.cfg.Tables.Donors: true}
+	want := map[string]bool{b.cfg.Tables.Wishes: true, b.cfg.Tables.NGOs: true, b.cfg.Tables.Donors: true, PushTable: true}
 	for i := range defs {
 		def := defs[i]
 		name := aws.ToString(def.TableName)

@@ -50,6 +50,10 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   const bedrockModelId = readOptionalEnv(env, 'BEDROCK_MODEL_ID');
   const awsRegion = readOptionalEnv(env, 'AWS_REGION');
   const bedrockRegion = readOptionalEnv(env, 'BEDROCK_REGION') ?? awsRegion;
+  // The Go worker can only send when the VAPID key is set, so queue nothing without it.
+  const pushQueueUrl = readOptionalEnv(env, 'VAPID_PUBLIC_KEY')
+    ? readOptionalEnv(env, 'PUSH_QUEUE_URL')
+    : undefined;
 
   const missing: string[] = [];
   if (!wishesTable) missing.push('WISHES_TABLE');
@@ -74,6 +78,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     bedrockModelId: bedrockModelId!,
     bedrockRegion: bedrockRegion!,
     ...(awsRegion !== undefined ? { awsRegion } : {}),
+    ...(pushQueueUrl !== undefined ? { pushQueueUrl } : {}),
   };
 }
 

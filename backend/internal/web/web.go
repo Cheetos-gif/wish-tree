@@ -54,6 +54,13 @@ func (r Responder) JSON(status int, v any) Response {
 	return Response{StatusCode: status, Headers: r.headers(), Body: string(body)}
 }
 
+// NoContent writes an empty response, such as 204.
+func (r Responder) NoContent(status int) Response {
+	h := r.headers()
+	delete(h, "Content-Type")
+	return Response{StatusCode: status, Headers: h}
+}
+
 func errorBody(code api.ErrorCode, msg string, details ...api.FieldError) api.Error {
 	e := api.Error{Error: api.ErrorBody{Code: code, Message: msg}}
 	if len(details) > 0 {
