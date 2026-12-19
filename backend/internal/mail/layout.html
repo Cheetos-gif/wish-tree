@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="supported-color-schemes" content="light dark" />
+    <title>{{.Subject}}</title>
+    <style>
+      /* Email clients drop web fonts, so these are the site's fonts with safe fallbacks. */
+      body {
+        margin: 0;
+        padding: 0;
+      }
+      img {
+        border: 0;
+        line-height: 100%;
+        outline: none;
+        text-decoration: none;
+      }
+      @media (prefers-color-scheme: dark) {
+        .bg {
+          background-color: #1c1a20 !important;
+        }
+        .card {
+          background-color: #2b2733 !important;
+        }
+        .ink {
+          color: #f4efe6 !important;
+        }
+        .soft {
+          color: #cfc8d6 !important;
+        }
+        .box {
+          background-color: #3a3442 !important;
+          border-color: #5c5766 !important;
+        }
+        .brand {
+          color: #f08a96 !important;
+        }
+      }
+    </style>
+  </head>
+  <body class="bg" style="margin: 0; padding: 0; background-color: #fbf4e8">
+    <span style="display: none; max-height: 0; overflow: hidden; opacity: 0; mso-hide: all"
+      >{{.Preheader}}</span
+    >
+    <table
+      role="presentation"
+      class="bg"
+      width="100%"
+      cellpadding="0"
+      cellspacing="0"
+      border="0"
+      style="background-color: #fbf4e8"
+    >
+      <tr>
+        <td align="center" style="padding: 24px 12px">
+          <table
+            role="presentation"
+            width="600"
+            cellpadding="0"
+            cellspacing="0"
+            border="0"
+            style="width: 100%; max-width: 600px"
+          >
+            <!-- Header: a text wordmark, so it reads with images blocked. -->
+            <tr>
+              <td style="padding: 0 8px 16px 8px; font-family: Georgia, 'Times New Roman', serif">
+                <span class="brand" style="font-size: 28px; font-weight: bold; color: #b8303f"
+                  >{{t "brand" "en"}}</span
+                >
+                <span
+                  class="soft"
+                  style="
+                    font-size: 18px;
+                    color: #5c5766;
+                    font-family: 'Noto Sans Devanagari', 'Nirmala UI', Mangal, Arial, sans-serif;
+                  "
+                  >&nbsp;· {{t "brand" "hi"}}</span
+                >
+              </td>
+            </tr>
+            <tr>
+              <td
+                height="6"
+                style="height: 6px; line-height: 6px; font-size: 0; background-color: #f2a516"
+              >
+                &nbsp;
+              </td>
+            </tr>
+            <tr>
+              <td
+                class="card"
+                style="
+                  background-color: #fffdf8;
+                  padding: 28px 28px 8px 28px;
+                  font-family:
+                    Arial, Helvetica, 'Noto Sans Devanagari', 'Nirmala UI', Mangal, sans-serif;
+                  font-size: 16px;
+                  line-height: 1.6;
+                  color: #2b2733;
+                "
+              >
+                {{- if .ImageURL}}
+                <p style="margin: 0 0 24px 0; text-align: center">
+                  <img
+                    src="{{.ImageURL}}"
+                    alt="{{.ImageAlt}}"
+                    width="520"
+                    style="
+                      display: block;
+                      width: 100%;
+                      max-width: 520px;
+                      height: auto;
+                      margin: 0 auto;
+                      border-radius: 8px;
+                    "
+                  />
+                </p>
+                {{- end}} {{- range .Parts}}
+                <div lang="{{.Lang}}" class="ink" style="margin: 0 0 20px 0; color: #2b2733">
+                  <p style="margin: 0 0 8px 0; font-weight: bold">{{.Greeting}}</p>
+                  {{- range .Lines}}
+                  <p style="margin: 0 0 8px 0">{{.}}</p>
+                  {{- end}}
+                </div>
+                {{- end}} {{- if .Quote}}
+                <p
+                  class="ink"
+                  style="
+                    margin: 0 0 16px 0;
+                    padding: 12px 16px;
+                    border-left: 4px solid #e04f5f;
+                    font-family: Georgia, 'Noto Sans Devanagari', 'Nirmala UI', Mangal, serif;
+                    font-style: italic;
+                    font-size: 18px;
+                    color: #2b2733;
+                  "
+                >
+                  “{{.Quote}}”
+                </p>
+                {{- end}} {{- if .GiftIdea}}
+                <p class="soft" style="margin: 0 0 16px 0; color: #5c5766">
+                  {{both "label.giftIdea"}}:
+                  <strong class="ink" style="color: #2b2733">{{.GiftIdea}}</strong>
+                </p>
+                {{- end}} {{- if or .NGOName .NGOAddr}}
+                <table
+                  role="presentation"
+                  width="100%"
+                  cellpadding="0"
+                  cellspacing="0"
+                  border="0"
+                  style="margin: 0 0 16px 0"
+                >
+                  <tr>
+                    <td
+                      class="box"
+                      style="
+                        padding: 16px;
+                        background-color: #e6f2ef;
+                        border: 1px solid #1f6b5a;
+                        border-radius: 8px;
+                      "
+                    >
+                      <p class="soft" style="margin: 0 0 4px 0; font-size: 14px; color: #17503f">
+                        {{both "label.sendTo"}}
+                      </p>
+                      <p class="ink" style="margin: 0; font-weight: bold; color: #2b2733">
+                        {{.NGOName}}
+                      </p>
+                      <p class="ink" style="margin: 0; color: #2b2733">
+                        {{range lines .NGOAddr}}{{.}}<br />{{end}}
+                      </p>
+                    </td>
+                  </tr>
+                </table>
+                {{- end}} {{- if .Reference}}
+                <p class="soft" style="margin: 0 0 16px 0; color: #5c5766">
+                  {{both "label.reference"}}:
+                  <strong class="ink" style="font-family: 'Courier New', monospace; color: #2b2733"
+                    >{{.Reference}}</strong
+                  >
+                </p>
+                {{- end}} {{- if .LinkURL}}
+                <table
+                  role="presentation"
+                  cellpadding="0"
+                  cellspacing="0"
+                  border="0"
+                  style="margin: 8px 0 20px 0"
+                >
+                  <tr>
+                    <td style="border-radius: 8px; background-color: #b8303f">
+                      <a
+                        href="{{.LinkURL}}"
+                        style="
+                          display: inline-block;
+                          padding: 12px 20px;
+                          font-weight: bold;
+                          color: #ffffff;
+                          text-decoration: none;
+                        "
+                        >{{.LinkText}}</a
+                      >
+                    </td>
+                  </tr>
+                </table>
+                {{- end}}
+              </td>
+            </tr>
+            <tr>
+              <td
+                class="soft"
+                style="
+                  padding: 16px 8px;
+                  font-family:
+                    Arial, Helvetica, 'Noto Sans Devanagari', 'Nirmala UI', Mangal, sans-serif;
+                  font-size: 13px;
+                  line-height: 1.5;
+                  color: #5c5766;
+                "
+              >
+                {{t "brand" "en"}} · {{t "brand" "hi"}}<br />
+                {{t "footer.why" "en"}}<br />
+                <span lang="hi">{{t "footer.why" "hi"}}</span>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>
