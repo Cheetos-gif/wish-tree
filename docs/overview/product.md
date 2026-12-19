@@ -56,7 +56,7 @@ These rules are in the code today. [Data and privacy](../architecture/data-and-p
 
 ## Languages
 
-The whole web app is in English and Hindi. The language switch is in the header, and the app remembers the choice. The AI step reads letters in Hindi (Devanagari), Hinglish (Hindi in Latin letters), English or a mix, and keeps a Hindi wish in Hindi. A native speaker still needs to check the Hindi text of the app.
+The whole web app is in English and Hindi. The language switch is in the header, and the app remembers the choice. The AI step reads letters in Hindi (Devanagari), Hinglish (Hindi in Latin letters), English or a mix, and keeps a Hindi wish in Hindi. The Hindi text of the app was reviewed in full on 20 Dec 2026.
 
 ## Where it stands today
 
