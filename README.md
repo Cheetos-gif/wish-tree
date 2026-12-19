@@ -74,6 +74,7 @@ Typical ways to run a gift drive, based on general knowledge. [The business view
 
 - **Live:** a dev site at [wish-tree.upayan.dev](https://wish-tree.upayan.dev), with made-up sample data. The web app, the API and the AI step are deployed there.
 - **Not proven yet:** no real NGO has used it, and there is no production stage.
+- **Sample data only:** letters are processed by AWS in Sydney, outside India. That is fine for made-up letters. Hosting in India comes before any real child's letter. [Security review](docs/operations/security.md#where-letters-are-processed).
 - **Email is in test mode:** it reaches only verified test addresses.
 - **Images skip the CDN for now:** CloudFront waits on AWS account verification, so a small image API serves the redacted pictures.
 
