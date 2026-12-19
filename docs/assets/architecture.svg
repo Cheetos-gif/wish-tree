@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 700" width="1200" height="700" role="img" aria-labelledby="title desc">
+  <title id="title">How Wish Tree is built</title>
+  <desc id="desc">Top row, reading a letter: NGO staff upload a photo to the private S3 letters bucket. A new photo starts the AI pipeline Lambda, which uses Bedrock to read the letter and Rekognition to find faces. It writes a copy with faces blurred to the S3 redacted bucket, served by CloudFront or the image API, and saves a new wish, waiting for review, in DynamoDB. Bottom row, using the app: everyone uses the web app, React on Amplify. It calls API Gateway, built from openapi.yaml, which runs one Go Lambda per route. The Go Lambdas read and write DynamoDB and send claim and delivery email with SES. Cognito handles sign-in and the ngo and donor groups for the web app and API Gateway. The web app shows only redacted pictures.</desc>
+  <defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#5C5766"/></marker></defs>
+  <rect x="1" y="1" width="1198" height="698" rx="27" fill="#FBF4E8" stroke="#2B2733" stroke-opacity="0.1" stroke-width="2"/>
+  <text x="40" y="52" font-family="Fraunces, 'Fraunces Variable', Georgia, 'Times New Roman', serif" font-size="28" font-weight="700" fill="#2B2733">How Wish Tree is built</text>
+  <text x="40" y="148" font-family="Inter, 'Inter Variable', 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" letter-spacing="1.5" fill="#1F6B5A">READING A LETTER</text>
+  <text x="40" y="434" font-family="Inter, 'Inter Variable', 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" letter-spacing="1.5" fill="#1F6B5A">USING THE APP</text>
+  <line x1="40" y1="396" x2="1160" y2="396" stroke="#2B2733" stroke-opacity="0.08" stroke-width="2"/>
+  <g stroke="#5C5766" stroke-width="2.5" fill="none" marker-end="url(#arrow)">
+    <path d="M204 202 L244 202"/>
+    <path d="M444 202 L484 202"/>
+    <path d="M734 202 L774 202"/>
+    <path d="M954 202 L994 202"/>
+    <path d="M560 154 L560 124" marker-start="url(#arrow)"/>
+    <path d="M680 154 L680 124" marker-start="url(#arrow)"/>
+    <path d="M610 248 L610 341 L774 341"/>
+    <path d="M204 488 L244 488"/>
+    <path d="M444 488 L484 488"/>
+    <path d="M734 488 L774 488"/>
+    <path d="M865 442 L865 382" marker-start="url(#arrow)"/>
+    <path d="M954 488 L994 488"/>
+    <path d="M345 534 L345 616 L364 616"/>
+    <path d="M610 534 L610 580"/>
+    <path d="M1080 248 L1080 410 Q1080 420 1070 420 L355 420 Q345 420 345 430 L345 440"/>
+  </g>
+  <rect x="470" y="62" width="130" height="56" rx="14" fill="#FFFDF8" stroke="#B8303F" stroke-opacity="0.45" stroke-width="2"/>
+  <rect x="470" y="62" width="8" height="56" rx="4" fill="#B8303F"/>
+  <text x="492" y="87" font-family="Inter, 'Inter Variable', 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#2B2733">Bedrock</text>
+  <text x="492" y="107" font-family="Inter, 'Inter Variable', 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="14" fill="#5C5766">reads the letter</text>
+  <rect x="620" y="62" width="130" height="56" rx="14" fill="#FFFDF8" stroke="#B8303F" stroke-opacity="0.45" stroke-width="2"/>
+  <rect x="620" y="62" width="8" height="56" rx="4" fill="#B8303F"/>
+  <text x="642" y="87" font-family="Inter, 'Inter Variable', 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#2B2733">Rekognition</text>
+  <text x="642" y="107" font-family="Inter, 'Inter Variable', 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="14" fill="#5C5766">finds faces</text>
+  <rect x="40" y="160" width="160" height="84" rx="14" fill="#FFFDF8" stroke="#2B2733" stroke-opacity="0.45" stroke-width="2"/>
+  <circle cx="66" cy="202" r="13" fill="#FFFDF8" stroke="#2B2733" stroke-width="2"/><circle cx="66" cy="198" r="4" fill="#2B2733"/><path d="M58 210 q8 -10 16 0" fill="#2B2733"/>
+  <text x="88" y="197" font-family="Inter, 'Inter Variable', 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#2B2733">NGO staff</text>
+  <text x="88" y="222" font-family="Inter, 'Inter Variable', 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="15" fill="#5C5766">upload photos</text>
+  <rect x="250" y="160" width="190" height="84" rx="14" fill="#FFFDF8" stroke="#8A5A00" stroke-opacity="0.45" stroke-width="2"/>
+  <rect x="250" y="160" width="8" height="84" rx="4" fill="#8A5A00"/>
+  <text x="272" y="197" font-family="Inter, 'Inter Variable', 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#2B2733">S3 letters</text>
+  <text x="272" y="222" font-family="Inter, 'Inter Variable', 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="15" fill="#5C5766">private originals</text>
+  <rect x="490" y="160" width="240" height="84" rx="14" fill="#FFFDF8" stroke="#1F6B5A" stroke-opacity="0.45" stroke-width="2"/>
+  <rect x="490" y="160" width="8" height="84" rx="4" fill="#1F6B5A"/>
+  <text x="512" y="197" font-family="Inter, 'Inter Variable', 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#2B2733">AI pipeline</text>
+  <text x="512" y="222" font-family="Inter, 'Inter Variable', 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="15" fill="#5C5766">Lambda, Node.js</text>
+  <rect x="780" y="160" width="170" height="84" rx="14" fill="#FFFDF8" stroke="#8A5A00" stroke-opacity="0.45" stroke-width="2"/>
+  <rect x="780" y="160" width="8" height="84" rx="4" fill="#8A5A00"/>
+  <text x="802" y="197" font-family="Inter, 'Inter Variable', 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#2B2733">S3 redacted</text>
+  <text x="802" y="222" font-family="Inter, 'Inter Variable', 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="15" fill="#5C5766">faces blurred</text>
+  <rect x="1000" y="160" width="160" height="84" rx="14" fill="#FFFDF8" stroke="#5C5766" stroke-opacity="0.45" stroke-width="2"/>
+  <rect x="1000" y="160" width="8" height="84" rx="4" fill="#5C5766"/>
+  <text x="1022" y="197" font-family="Inter, 'Inter Variable', 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#2B2733">CloudFront</text>
+  <text x="1022" y="222" font-family="Inter, 'Inter Variable', 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="15" fill="#5C5766">or the image API</text>
+  <rect x="770" y="306" width="190" height="70" rx="14" fill="#FFFDF8" stroke="#8A5A00" stroke-opacity="0.45" stroke-width="2"/>
+  <rect x="770" y="306" width="8" height="70" rx="4" fill="#8A5A00"/>
+  <text x="792" y="338" font-family="Inter, 'Inter Variable', 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#2B2733">DynamoDB</text>
+  <text x="792" y="358" font-family="Inter, 'Inter Variable', 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="14" fill="#5C5766">wishes, NGOs, donors</text>
+  <rect x="40" y="446" width="160" height="84" rx="14" fill="#FFFDF8" stroke="#2B2733" stroke-opacity="0.45" stroke-width="2"/>
+  <circle cx="66" cy="488" r="13" fill="#FFFDF8" stroke="#2B2733" stroke-width="2"/><circle cx="66" cy="484" r="4" fill="#2B2733"/><path d="M58 496 q8 -10 16 0" fill="#2B2733"/>
+  <text x="88" y="483" font-family="Inter, 'Inter Variable', 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#2B2733">Everyone</text>
+  <text x="88" y="508" font-family="Inter, 'Inter Variable', 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="15" fill="#5C5766">uses the site</text>
+  <rect x="250" y="446" width="190" height="84" rx="14" fill="#FFFDF8" stroke="#5C5766" stroke-opacity="0.45" stroke-width="2"/>
+  <rect x="250" y="446" width="8" height="84" rx="4" fill="#5C5766"/>
+  <text x="272" y="483" font-family="Inter, 'Inter Variable', 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#2B2733">Web app</text>
+  <text x="272" y="508" font-family="Inter, 'Inter Variable', 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="15" fill="#5C5766">React on Amplify</text>
+  <rect x="490" y="446" width="240" height="84" rx="14" fill="#FFFDF8" stroke="#5C5766" stroke-opacity="0.45" stroke-width="2"/>
+  <rect x="490" y="446" width="8" height="84" rx="4" fill="#5C5766"/>
+  <text x="512" y="483" font-family="Inter, 'Inter Variable', 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#2B2733">API Gateway</text>
+  <text x="512" y="508" font-family="Inter, 'Inter Variable', 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="15" fill="#5C5766">built from openapi.yaml</text>
+  <rect x="780" y="446" width="170" height="84" rx="14" fill="#FFFDF8" stroke="#1F6B5A" stroke-opacity="0.45" stroke-width="2"/>
+  <rect x="780" y="446" width="8" height="84" rx="4" fill="#1F6B5A"/>
+  <text x="802" y="483" font-family="Inter, 'Inter Variable', 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#2B2733">Go Lambdas</text>
+  <text x="802" y="508" font-family="Inter, 'Inter Variable', 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="15" fill="#5C5766">one per route</text>
+  <rect x="1000" y="446" width="160" height="84" rx="14" fill="#FFFDF8" stroke="#1F6B5A" stroke-opacity="0.45" stroke-width="2"/>
+  <rect x="1000" y="446" width="8" height="84" rx="4" fill="#1F6B5A"/>
+  <text x="1022" y="483" font-family="Inter, 'Inter Variable', 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#2B2733">SES email</text>
+  <text x="1022" y="508" font-family="Inter, 'Inter Variable', 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="15" fill="#5C5766">claim, delivery</text>
+  <rect x="370" y="586" width="280" height="60" rx="14" fill="#FFFDF8" stroke="#5C5766" stroke-opacity="0.45" stroke-width="2"/>
+  <rect x="370" y="586" width="8" height="60" rx="4" fill="#5C5766"/>
+  <text x="392" y="613" font-family="Inter, 'Inter Variable', 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#2B2733">Cognito</text>
+  <text x="392" y="633" font-family="Inter, 'Inter Variable', 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="14" fill="#5C5766">sign-in, groups ngo and donor</text>
+  <g font-family="Inter, 'Inter Variable', 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="14" fill="#5C5766" text-anchor="middle">
+    <text x="600" y="326" text-anchor="end">saves a new wish</text>
+    <text x="1060" y="412" text-anchor="end">redacted pictures only</text>
+  </g>
+  <rect x="700" y="600" width="22" height="22" rx="5" fill="#FFFDF8" stroke="#1F6B5A" stroke-opacity="0.45" stroke-width="2"/><rect x="700" y="600" width="6" height="22" rx="3" fill="#1F6B5A"/>
+  <text x="734" y="616" font-family="Inter, 'Inter Variable', 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="15" fill="#2B2733">Runs code</text>
+  <rect x="930" y="600" width="22" height="22" rx="5" fill="#FFFDF8" stroke="#8A5A00" stroke-opacity="0.45" stroke-width="2"/><rect x="930" y="600" width="6" height="22" rx="3" fill="#8A5A00"/>
+  <text x="964" y="616" font-family="Inter, 'Inter Variable', 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="15" fill="#2B2733">Stores data</text>
+  <rect x="700" y="634" width="22" height="22" rx="5" fill="#FFFDF8" stroke="#B8303F" stroke-opacity="0.45" stroke-width="2"/><rect x="700" y="634" width="6" height="22" rx="3" fill="#B8303F"/>
+  <text x="734" y="650" font-family="Inter, 'Inter Variable', 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="15" fill="#2B2733">AI service</text>
+  <rect x="930" y="634" width="22" height="22" rx="5" fill="#FFFDF8" stroke="#5C5766" stroke-opacity="0.45" stroke-width="2"/><rect x="930" y="634" width="6" height="22" rx="3" fill="#5C5766"/>
+  <text x="964" y="650" font-family="Inter, 'Inter Variable', 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="15" fill="#2B2733">Web and sign-in</text>
+</svg>

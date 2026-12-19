@@ -24,6 +24,31 @@ The function runs each time a photo lands in the private letters bucket.
 3. **It blurs faces** (letters and thank-you notes). Rekognition finds faces, and the function blurs each one with a margin. It writes the copy to the redacted bucket.
 4. **It saves the wish** (letters only). It writes a new wish in `PendingReview`, with the NGO's city. The wish id comes from the upload id, so a retry never makes a second wish.
 
+The same steps for one letter, as a sequence:
+
+```mermaid
+sequenceDiagram
+    actor Staff as NGO staff
+    participant S3L as S3 letters (private)
+    participant P as AI pipeline
+    participant B as Bedrock
+    participant R as Rekognition
+    participant S3R as S3 redacted
+    participant DB as DynamoDB
+    Staff->>S3L: upload the letter photo
+    S3L->>P: new photo
+    par read the letter
+        P->>B: photo and instructions
+        B-->>P: wish text without names, age, gift idea, price
+    and blur faces
+        P->>R: photo
+        R-->>P: face positions
+    end
+    P->>S3R: copy with faces blurred
+    P->>DB: new wish, PendingReview
+    Note over Staff,DB: NGO staff then check the wish against the original letter
+```
+
 Settings: `BEDROCK_MODEL_ID` and `BEDROCK_REGION` ([deploy](../operations/deploy.md)). The function has a 2-minute timeout and 512 MB of memory. Textract is not used: it is not available on the AWS Free plan, and Bedrock reads Hindi anyway ([AWS account limits](../operations/aws-account.md)).
 
 ## Its limits

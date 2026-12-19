@@ -18,42 +18,27 @@
 
 ## The diagram
 
-```
- NGO staff ──upload──▶ S3 (private: letters/) ──ObjectCreated──▶ Pipeline Lambda
-                                                                   │ Bedrock   (read Hindi/English handwriting,
-                                                                   │            wish, age, gift idea, redact names)
-                                                                   │ Rekognition (blur faces)
-                                                                   ▼
-                          S3 (redacted images) ◀── redacted image    DynamoDB Wishes (PendingReview)
-                                  ▲
-                          CloudFront, or the image API when CDN_MODE=api (only public path to images)
+![How Wish Tree is built. Reading a letter: NGO staff upload a photo to the private S3 letters bucket. The AI pipeline Lambda reads it with Bedrock, finds faces with Rekognition, writes a copy with faces blurred to the S3 redacted bucket (served by CloudFront or the image API) and saves a new wish in DynamoDB. Using the app: everyone uses the web app on Amplify, which calls API Gateway, built from openapi.yaml. API Gateway runs one Go Lambda per route. The Go Lambdas use DynamoDB and send email with SES. Cognito handles sign-in and the ngo and donor groups.](../assets/architecture.svg)
 
- React app (Amplify) ──▶ API Gateway (REST, imported from openapi/openapi.yaml:
-        │                   Cognito authorizer + body/params validation)
-        │                         │
-        │                         ▼
-        │                  Go Lambdas (one per route) ──▶ DynamoDB
-        │                         └──▶ SES (claim: NGO drop-off address; delivery: thank-you)
-        └── Cognito user pool (groups: ngo, donor)
-```
-
-The same picture as a Mermaid diagram:
+The same picture as a Mermaid diagram, for readers who need text:
 
 ```mermaid
 flowchart LR
     staff([NGO staff]) -->|upload photo| letters[(S3: private letters)]
     letters -->|new photo| pipeline[AI pipeline Lambda]
-    pipeline -->|read and redact| bedrock[Bedrock]
+    pipeline -->|read and redact text| bedrock[Bedrock]
     pipeline -->|find faces| rekognition[Rekognition]
-    pipeline -->|redacted copy| redacted[(S3: redacted images)]
+    pipeline -->|copy with faces blurred| redacted[(S3: redacted images)]
     pipeline -->|wish in PendingReview| db[(DynamoDB)]
     redacted --> cdn[CloudFront or image API]
-    web[React web app on Amplify] --> api[API Gateway from openapi.yaml]
+    cdn -->|redacted pictures only| web
+    people([Donors, NGO staff, visitors]) --> web[React web app on Amplify]
     web --> cognito[Cognito: groups ngo and donor]
+    web --> api[API Gateway, built from openapi.yaml]
+    api -->|checks the token| cognito
     api --> go[Go Lambdas, one per route]
     go --> db
-    go --> ses[SES email]
-    cdn --> web
+    go -->|claim and delivery email| ses[SES]
 ```
 
 `openapi/openapi.yaml` is the single source of truth for the API. API Gateway is built from it (`SpecRestApi`), and the Go and TypeScript types are generated from it.
