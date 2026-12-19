@@ -137,6 +137,65 @@ function details(lhr, origin) {
   return lines;
 }
 
+// TEMPORARY diagnostic: records layout shifts, LCP and font loads in a plain Playwright page with
+// Lighthouse's phone viewport, to find what moves. Removed before the PR is ready.
+async function probe(origin, route) {
+  const browser = await chromium.launch({ executablePath: chromePath(), args: ['--no-sandbox'] });
+  try {
+    const context = await browser.newContext({
+      viewport: { width: 412, height: 823 },
+      deviceScaleFactor: 1.75,
+      isMobile: true,
+      hasTouch: true,
+    });
+    await context.addInitScript(() => {
+      const log = [];
+      window.__probe = log;
+      const desc = (n) => {
+        if (!n || !n.nodeName) return String(n);
+        const el = n.nodeType === 1 ? n : n.parentElement;
+        if (!el) return n.nodeName;
+        const cls = (el.getAttribute('class') || '').split(/\s+/).slice(0, 3).join('.');
+        return `${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''}${cls ? '.' + cls : ''} "${(el.textContent || '').trim().slice(0, 40)}"`;
+      };
+      const r = (x) =>
+        `${Math.round(x.x)},${Math.round(x.y)} ${Math.round(x.width)}x${Math.round(x.height)}`;
+      new PerformanceObserver((list) => {
+        for (const e of list.getEntries()) {
+          log.push(
+            `${Math.round(e.startTime)}ms shift ${e.value.toFixed(3)} ` +
+              (e.sources || [])
+                .map((s) => `[${desc(s.node)} ${r(s.previousRect)} -> ${r(s.currentRect)}]`)
+                .join(' '),
+          );
+        }
+      }).observe({ type: 'layout-shift', buffered: true });
+      new PerformanceObserver((list) => {
+        for (const e of list.getEntries()) {
+          log.push(`${Math.round(e.startTime)}ms lcp ${e.size} ${desc(e.element)}`);
+        }
+      }).observe({ type: 'largest-contentful-paint', buffered: true });
+      document.fonts.addEventListener('loadingdone', (ev) => {
+        log.push(
+          `${Math.round(performance.now())}ms fonts ${ev.fontfaces.map((f) => f.family + ' ' + f.weight).join(', ')}`,
+        );
+      });
+    });
+    const page = await context.newPage();
+    await page.goto(`${origin}${route}`);
+    await page.waitForTimeout(4000);
+    const log = await page.evaluate(() => window.__probe);
+    const h = await page.evaluate(() => {
+      const hd = document.querySelector('header');
+      return `header ${hd?.getBoundingClientRect().height} main top ${document.querySelector('main')?.getBoundingClientRect().top}`;
+    });
+    console.log(`  probe ${route}: ${h}`);
+    for (const line of log) console.log(`    ${line}`);
+  } finally {
+    await browser.close();
+  }
+}
+
 const work = await mkdtemp(path.join(tmpdir(), 'wish-tree-lighthouse-'));
 const api = await startApi();
 let web;
@@ -174,6 +233,7 @@ try {
     const all = lhrs.map((r) => pct(r.categories.performance?.score ?? null).trim()).join(', ');
     console.log(`${route.padEnd(14)}${row}   (performance runs: ${all})`);
     console.log(details(lhr, web.origin).join('\n'));
+    await probe(web.origin, route);
     for (const name of names) {
       const category = lhr.categories[name];
       const score = category?.score ?? 0;
