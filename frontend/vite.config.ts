@@ -63,6 +63,37 @@ function preconnectApi(apiUrl: string | undefined): Plugin {
   };
 }
 
+/** The fonts every page's header and first screen are set in (Latin only). */
+const FIRST_SCREEN_FONTS = [
+  /\/inter-latin-wght-normal-[^/]+\.woff2$/,
+  /\/fraunces-latin-wght-normal-[^/]+\.woff2$/,
+];
+
+/**
+ * Starts the first-screen fonts with the page instead of after the app has rendered. Without
+ * this the header is laid out in a fallback font first, and its row wraps differently once each
+ * web font arrives, which moves the whole page.
+ */
+function preloadFonts(): Plugin {
+  return {
+    name: 'wish-tree-preload-fonts',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'post',
+      handler: (_html, ctx) =>
+        Object.keys(ctx.bundle ?? {})
+          .map((file) => `/${file}`)
+          .filter((file) => FIRST_SCREEN_FONTS.some((re) => re.test(file)))
+          .sort()
+          .map((href) => ({
+            tag: 'link',
+            attrs: { rel: 'preload', href, as: 'font', type: 'font/woff2', crossorigin: '' },
+            injectTo: 'head' as const,
+          })),
+    },
+  };
+}
+
 // Two shapes:
 // - Normal (`vite`, `vite build`): envDir is the repo root, so the root .env feeds VITE_* values
 //   for a deployed stack. __LOCAL_DEV__ is false whatever the environment says.
@@ -96,7 +127,7 @@ export default defineConfig(({ command, mode }) => {
   const apiUrl = local ? '' : loadEnv(mode, envDir, 'VITE_').VITE_API_URL;
 
   return {
-    plugins: [react(), serviceWorker(), preconnectApi(apiUrl)],
+    plugins: [react(), serviceWorker(), preconnectApi(apiUrl), preloadFonts()],
     // Offline mode must not read the root .env (a deployed stack's settings).
     envDir,
     define: {

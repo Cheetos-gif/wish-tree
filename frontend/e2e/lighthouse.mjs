@@ -220,7 +220,14 @@ async function probe(origin, route) {
     const log = await page.evaluate(() => window.__probe);
     const h = await page.evaluate(() => {
       const hd = document.querySelector('header');
-      return `header ${hd?.getBoundingClientRect().height} main top ${document.querySelector('main')?.getBoundingClientRect().top}`;
+      const parts = [...document.querySelectorAll('header button, header a')]
+        .map(
+          (el) =>
+            `${(el.textContent || '').trim().slice(0, 12)}@${Math.round(el.getBoundingClientRect().x)},${Math.round(el.getBoundingClientRect().y)} w${el.getBoundingClientRect().width.toFixed(1)}`,
+        )
+        .join(' | ');
+      console.log(parts);
+      return `${parts} || header ${hd?.getBoundingClientRect().height} main top ${document.querySelector('main')?.getBoundingClientRect().top}`;
     });
     console.log(`  probe ${route}: ${h}`);
     for (const line of log) console.log(`    ${line}`);
