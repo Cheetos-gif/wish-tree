@@ -58,12 +58,17 @@ Settings: `BEDROCK_MODEL_ID` and `BEDROCK_REGION` ([deploy](../operations/deploy
 - **It does not run locally.** The offline stack has no AI step ([the offline local stack](../development/local-stack.md#the-ai-step-does-not-run-locally)).
 - **The price is a guess.** It is a rough retail estimate for India. Staff can change it.
 
+## When something fails
+
+- **The AI cannot read the letter.** After the Bedrock retries above, the function still blurs the faces and saves the wish in `PendingReview`, with an empty wish text. The review page shows a notice ("The computer could not read this letter..."), and NGO staff read the original and type the wish. The API refuses to publish a wish with no text. The log records only the error name and code, never the message.
+- **Any other step fails** (reading the file, blurring faces, saving). Lambda runs the event again twice. After that the event goes to the `PipelineDlq` queue, which keeps it for 14 days, and the CloudWatch alarm `PipelineDlqAlarm` goes off at the first message. The alarm sends no email or chat message yet, so look at it in the CloudWatch console. That letter has no wish, so NGO staff see nothing for it.
+
 ## Contracts with the API
 
 - Uploads land at `letters/{ngoId}/{uploadId}.{jpg|png}` in the private letters bucket. The pipeline creates the wish in `PendingReview` with that `ngoId`.
 - Thank-you notes go through the same private bucket: `POST /upload-url` with `purpose: thankYou` and the `wishId` returns a form for `thank-you/{ngoId}/{wishId}/{uploadId}.{ext}` and the path where the pipeline must write the redacted copy (`thank-you/{wishId}/{uploadId}.{ext}` in the redacted bucket). The NGO passes that path as `thankYouNotePath` when marking the wish `Delivered`. If the redacted copy is not there yet, the API answers `409 note_not_ready` and changes nothing; the web app then offers to mark it delivered without the note.
 - Keys whose upload id starts with `demo-` come from `scripts/seed-demo.sh`, which writes their wishes itself. The pipeline must skip them.
 - The contract lives in the code: the handler in `backend/src/handlers/pipeline.ts`, key parsing in `pipeline/keys.ts` and the types in `pipeline/types.ts`.
-- Pipeline permissions are explicit: read `letters/*`, write the redacted bucket, `PutItem` on `Wishes`, `GetItem` on `NGOs`, Rekognition, and `InvokeModel` on the one Bedrock model. If the pipeline needs more, add the exact action in the stack.
+- Pipeline permissions are explicit: read `letters/*`, write the redacted bucket, `PutItem` on `Wishes`, `GetItem` on `NGOs`, Rekognition, `InvokeModel` on the one Bedrock model, and `SendMessage` to its own dead-letter queue. If the pipeline needs more, add the exact action in the stack.
 
 **Next:** [data and privacy](data-and-privacy.md)
