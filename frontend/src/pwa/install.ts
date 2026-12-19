@@ -1,4 +1,4 @@
-import { isIos, isStandalone } from './device';
+import { isIos, isStandalone, onDisplayModeChange } from './device';
 import { createStore } from './store';
 
 /** Chrome's install event. Not in the DOM types yet. */
@@ -26,6 +26,11 @@ function dismissedRecently(now = Date.now()): boolean {
   }
 }
 
+/**
+ * The banner offers the browser's dialog only after the browser fired `beforeinstallprompt`,
+ * which it does only when the app can be installed and is not installed yet. It shows nothing
+ * inside the installed app, and the iOS steps only in Safari's tab.
+ */
 function refresh() {
   if (dismissedRecently() || isStandalone()) installOffer.set('none');
   else if (deferred) installOffer.set('prompt');
@@ -47,6 +52,7 @@ export function captureInstallPrompt(win: Window = window) {
     deferred = null;
     refresh();
   });
+  onDisplayModeChange(refresh, win);
   refresh();
 }
 

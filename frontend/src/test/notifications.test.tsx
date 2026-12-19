@@ -159,10 +159,70 @@ describe('notification settings', () => {
   it('is in the navigation only when push is set up', async () => {
     renderApp('/', { session: donor, routes: routes() });
     const nav = await screen.findByRole('navigation', { name: 'Main' });
-    expect(await within(nav).findByRole('link', { name: 'Notifications' })).toHaveAttribute(
+    expect(await within(nav).findByRole('link', { name: 'Notifications Off' })).toHaveAttribute(
       'href',
       '/notifications',
     );
+  });
+
+  it('is not in the navigation when the server has no push key', async () => {
+    renderApp('/', { session: donor, routes: routes(false) });
+    const nav = await screen.findByRole('navigation', { name: 'Main' });
+    await within(nav).findByRole('link', { name: 'My wishes' });
+    expect(within(nav).queryByRole('link', { name: /Notifications/ })).toBeNull();
+  });
+
+  it('the navigation link follows the switch: Off, then On, then Off', async () => {
+    fakeBrowserPush();
+    const { user } = renderApp('/notifications', { session: donor, routes: routes() });
+    const nav = await screen.findByRole('navigation', { name: 'Main' });
+    const link = await within(nav).findByRole('link', { name: 'Notifications Off' });
+    expect(link).toHaveAttribute('aria-current', 'page');
+    const sw = await screen.findByRole('switch');
+    await user.click(sw);
+    await waitFor(() => expect(link).toHaveAccessibleName('Notifications On'));
+    await user.click(sw);
+    await waitFor(() => expect(link).toHaveAccessibleName('Notifications Off'));
+  });
+
+  it('the navigation link says On for the account that turned push on here', async () => {
+    const browser = fakeBrowserPush('granted');
+    await browser.pushManager.subscribe({ applicationServerKey: new Uint8Array(65) });
+    localStorage.setItem(
+      'wishtree.push',
+      JSON.stringify({ owner: donor.sub, subscriptionId: SUB_ID, kinds: [], language: 'en' }),
+    );
+    renderApp('/', { session: donor, routes: routes() });
+    const nav = await screen.findByRole('navigation', { name: 'Main' });
+    expect(await within(nav).findByRole('link', { name: 'Notifications On' })).toBeInTheDocument();
+  });
+
+  it('the navigation link says Off when the browser lost the subscription', async () => {
+    fakeBrowserPush('granted');
+    localStorage.setItem(
+      'wishtree.push',
+      JSON.stringify({ owner: donor.sub, subscriptionId: SUB_ID, kinds: [], language: 'en' }),
+    );
+    renderApp('/notifications', { session: donor, routes: routes() });
+    const nav = await screen.findByRole('navigation', { name: 'Main' });
+    expect(await within(nav).findByRole('link', { name: 'Notifications Off' })).toBeInTheDocument();
+    expect(localStorage.getItem('wishtree.push')).toBeNull();
+  });
+
+  it('the navigation link says Blocked when the browser blocks notifications', async () => {
+    fakeBrowserPush('denied');
+    renderApp('/', { session: donor, routes: routes() });
+    const nav = await screen.findByRole('navigation', { name: 'Main' });
+    expect(
+      await within(nav).findByRole('link', { name: 'Notifications Blocked' }),
+    ).toBeInTheDocument();
+  });
+
+  it('the navigation link state is in Hindi too', async () => {
+    await i18n.changeLanguage('hi');
+    renderApp('/', { session: donor, routes: routes() });
+    const nav = await screen.findByRole('navigation', { name: 'मुख्य' });
+    expect(await within(nav).findByRole('link', { name: 'सूचनाएँ बंद' })).toBeInTheDocument();
   });
 
   it('sign-out removes this device from the account', async () => {

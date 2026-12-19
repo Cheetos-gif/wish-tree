@@ -1,6 +1,7 @@
 import type { components } from '@wish-tree/shared';
 import type { Group } from '../auth/types';
 import { isIos, isStandalone } from './device';
+import { createStore } from './store';
 
 type Schemas = components['schemas'];
 export type PushKind = Schemas['PushKind'];
@@ -84,6 +85,12 @@ export function readRecord(): DeviceRecord | null {
   }
 }
 
+/**
+ * Counts writes to the record, so the menu and the settings page see the same state. Another
+ * tab's write arrives as a `storage` event.
+ */
+const recordWrites = createStore(0);
+
 export function writeRecord(r: DeviceRecord | null) {
   try {
     if (r) localStorage.setItem(RECORD_KEY, JSON.stringify(r));
@@ -91,6 +98,59 @@ export function writeRecord(r: DeviceRecord | null) {
   } catch {
     // Storage blocked: push still works until the next visit.
   }
+  recordWrites.set(recordWrites.get() + 1);
+}
+
+export function subscribeRecord(listener: () => void): () => void {
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === RECORD_KEY || e.key === null) listener();
+  };
+  window.addEventListener('storage', onStorage);
+  const stop = recordWrites.subscribe(listener);
+  return () => {
+    window.removeEventListener('storage', onStorage);
+    stop();
+  };
+}
+
+/* ---------- the browser's permission ---------- */
+
+/** The notification permission, or `unsupported` where the browser has none. */
+export function notificationPermission(
+  win: Window = window,
+): NotificationPermission | 'unsupported' {
+  return 'Notification' in win ? Notification.permission : 'unsupported';
+}
+
+const permissionChanges = createStore(0);
+
+/**
+ * Calls `listener` when the permission may have changed: after this app asked for it, when
+ * the user changes it in the browser's site settings (where the browser reports that), and
+ * when the user comes back to the tab.
+ */
+export function subscribePermission(listener: () => void): () => void {
+  const stop = permissionChanges.subscribe(listener);
+  const onVisible = () => {
+    if (document.visibilityState === 'visible') listener();
+  };
+  document.addEventListener('visibilitychange', onVisible);
+  let status: PermissionStatus | undefined;
+  let gone = false;
+  void navigator.permissions
+    ?.query({ name: 'notifications' })
+    .then((s) => {
+      if (gone) return;
+      status = s;
+      s.addEventListener('change', listener);
+    })
+    .catch(() => undefined);
+  return () => {
+    gone = true;
+    stop();
+    document.removeEventListener('visibilitychange', onVisible);
+    status?.removeEventListener('change', listener);
+  };
 }
 
 /* ---------- the browser's subscription ---------- */
@@ -101,8 +161,13 @@ async function registration(): Promise<ServiceWorkerRegistration | undefined> {
 }
 
 export async function browserSubscription(): Promise<PushSubscription | null> {
+  return (await workerSubscription()) ?? null;
+}
+
+/** Like browserSubscription, but `undefined` when no service worker is registered yet. */
+export async function workerSubscription(): Promise<PushSubscription | null | undefined> {
   const reg = await registration();
-  return (await reg?.pushManager.getSubscription()) ?? null;
+  return reg ? reg.pushManager.getSubscription() : undefined;
 }
 
 export class PushSetupError extends Error {
@@ -118,6 +183,7 @@ export class PushSetupError extends Error {
  */
 export async function subscribeBrowser(publicKey: string): Promise<PushSubscription> {
   const permission = await Notification.requestPermission();
+  permissionChanges.set(permissionChanges.get() + 1);
   if (permission !== 'granted') throw new PushSetupError('denied');
   const reg = await registration();
   if (!reg) throw new PushSetupError('noWorker');
