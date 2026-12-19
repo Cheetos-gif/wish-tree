@@ -219,7 +219,8 @@ export const en = {
     wrongType: '{{name}} is not a JPEG or PNG photo.',
     tooBig: '{{name}} is too big. Please use a photo under 10 MB.',
     allDoneTitle: 'All letters uploaded',
-    allDoneText: 'They will appear in your letters to check soon.',
+    allDoneText:
+      'Each letter should appear in your letters to check within a few minutes. If one has not appeared after 10 minutes, upload it again or tell the Wish Tree team.',
     more: 'Upload more',
     toReview: 'Go to letters to check',
   },
