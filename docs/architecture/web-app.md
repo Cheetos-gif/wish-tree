@@ -1,0 +1,50 @@
+# The web app
+
+> **In short:** one React app serves visitors, donors and NGO staff. It is mobile first, in English and Hindi, and checked for accessibility on every page. Each user sees only the pages for their group.
+>
+> **Next:** [the API it calls](api.md) · [conventions for changing it](../development/conventions.md)
+
+[Back to the docs index](../README.md) · [Architecture overview](overview.md)
+
+React 18, Vite, TypeScript, Tailwind and React Router, in `frontend/`. Mobile first, large text, plain words, one main action per screen.
+
+| Route                        | Who   | Page                                                                  |
+| ---------------------------- | ----- | --------------------------------------------------------------------- |
+| `/`                          | all   | Wish board, filter by city and price band                             |
+| `/wishes/:wishId`            | all   | One wish; donors grant it after a confirm step                        |
+| `/sign-in`                   | all   | Sign in, sign up, confirm email, forgot password, new password, MFA   |
+| `/wishes/:wishId/claimed`    | donor | Thank you, where to send the gift, what happens next                  |
+| `/my-wishes`                 | donor | Wishes I granted                                                      |
+| `/wishes/:wishId/status`     | donor | Progress of one wish, and the thank-you note when delivered           |
+| `/ngo`                       | ngo   | Dashboard: counts by status, next steps                               |
+| `/ngo/upload`                | ngo   | Upload letter photos (several at once, progress, retry)               |
+| `/ngo/wishes`                | ngo   | Letters by status (to check, on the board, granted, delivered, ...)   |
+| `/ngo/wishes/:wishId/review` | ngo   | Original letter next to the redacted card; edit, publish or turn down |
+| `/ngo/wishes/:wishId`        | ngo   | A granted wish: gift received, thank-you note upload, delivered       |
+| `/ngo/profile`               | ngo   | NGO name, city and drop-off address                                   |
+
+How it is built:
+
+- **Auth.** `amazon-cognito-identity-js` (SRP, so the password never leaves the browser). The API gets the Cognito ID token. Tokens are kept in `sessionStorage` (gone when the tab closes), never `localStorage`. Routes are guarded by group; the API checks the group again.
+- **API client.** `openapi-fetch` typed from the generated `shared/src/api/openapi.gen.ts`, with React Query for caching and retries. Uploads use the presigned POST form with XHR for progress.
+- **Languages.** English and Hindi with `react-i18next` (`src/i18n/en.ts`, `hi.ts`); the switch is in the header and the choice is remembered. The Hindi text needs a check by a native speaker.
+- **Accessibility.** WCAG AA contrast (darker berry shades for text and buttons), 44 px tap targets, visible focus, a skip link, labelled fields with hints and errors linked by `aria-describedby`, focus moves to each new page title, reduced motion respected. axe-core runs on every page in the tests; colour contrast was checked by hand against the palette because jsdom can't compute it.
+- **Speed.** Each route is its own chunk, so donors never download the NGO screens. Fonts are self-hosted.
+- **Security.** No `dangerouslySetInnerHTML`. Images show only from the CDN address (CloudFront or the image API, redacted) or, for the original letter, an `https` S3 link from the API; anything else is dropped. Sign-in redirects only go to same-site paths. Amplify sends a strict Content Security Policy (no inline script or style; only the stack's API, Cognito, CDN and letters bucket) plus HSTS, `nosniff`, `X-Frame-Options: DENY` and a strict referrer policy (`infra/lib/security-headers.ts`).
+
+## Look and feel
+
+The colours and fonts live in `frontend/tailwind.config.js` and `frontend/src/index.css`. The art in this documentation uses the same values.
+
+| Name     | Colour    | Use                                                         |
+| -------- | --------- | ----------------------------------------------------------- |
+| paper    | `#FBF4E8` | Page background                                             |
+| card     | `#FFFDF8` | Cards and the header                                        |
+| berry    | `#E04F5F` | Decoration only. Text and buttons use `#B8303F` / `#A62B39` |
+| marigold | `#F2A516` | Open wishes, highlights. Text uses `#8A5A00`                |
+| pine     | `#1F6B5A` | The logo, links, focus ring, delivered wishes               |
+| ink      | `#2B2733` | Text. Secondary text uses `#5C5766`                         |
+
+Fonts: Fraunces for headings, Inter for body text, Caveat for the wish text on cards, and Noto Sans Devanagari for Hindi.
+
+**Next:** [the API](api.md)

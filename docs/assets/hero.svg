@@ -1,0 +1,127 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 460" width="1200" height="460" role="img" aria-labelledby="title desc">
+  <title id="title">Wish Tree</title>
+  <desc id="desc">Wish Tree banner. A safe way to grant a child's wish. A tree with wish letters hanging from its branches and a gift at its base.</desc>
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFDF8"/>
+      <stop offset="1" stop-color="#FBF4E8"/>
+    </linearGradient>
+    <clipPath id="frame">
+      <rect x="0" y="0" width="1200" height="460" rx="28"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#frame)">
+    <rect width="1200" height="460" fill="url(#sky)"/>
+    <!-- Soft sun behind the tree -->
+    <circle cx="965" cy="200" r="190" fill="#FEF4DD"/>
+    <circle cx="965" cy="200" r="130" fill="#FDECEE" opacity="0.55"/>
+    <!-- Ground -->
+    <ellipse cx="965" cy="470" rx="330" ry="58" fill="#E6F2EF"/>
+  </g>
+  <rect x="1" y="1" width="1198" height="458" rx="27" fill="none" stroke="#2B2733" stroke-opacity="0.1" stroke-width="2"/>
+
+  <!-- Text, left column -->
+  <g font-family="Inter, 'Inter Variable', 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif">
+    <rect x="72" y="58" width="196" height="40" rx="20" fill="#FEF4DD" stroke="#8A5A00" stroke-opacity="0.3" stroke-width="1.5"/>
+    <text x="170" y="84" text-anchor="middle" font-size="18" font-weight="600" fill="#8A5A00">English · <tspan font-family="'Noto Sans Devanagari', 'Nirmala UI', 'Kohinoor Devanagari', 'Mangal', sans-serif">हिंदी</tspan></text>
+
+    <text x="68" y="182" font-family="Fraunces, 'Fraunces Variable', Georgia, 'Times New Roman', serif" font-size="88" font-weight="700" fill="#1F6B5A">Wish Tree</text>
+    <text x="72" y="240" font-family="Fraunces, 'Fraunces Variable', Georgia, 'Times New Roman', serif" font-size="36" font-weight="600" fill="#2B2733">A safe way to grant a child’s wish.</text>
+
+    <text font-size="21" fill="#5C5766">
+      <tspan x="72" y="296">A child writes a wish. The NGO checks it.</tspan>
+      <tspan x="72" y="326">A donor grants it, and the gift goes to the NGO,</tspan>
+      <tspan x="72" y="356">never to the child.</tspan>
+    </text>
+
+    <rect x="72" y="384" width="262" height="48" rx="12" fill="#B8303F"/>
+    <text x="203" y="415" text-anchor="middle" font-size="19" font-weight="600" fill="#FFFFFF">wish-tree.upayan.dev</text>
+  </g>
+
+  <!-- The tree -->
+  <g>
+    <!-- Trunk and branches -->
+    <path d="M940 440 C946 380 948 330 944 280 C940 250 925 232 900 222 L906 212 C930 220 946 232 955 250 C960 230 975 214 1000 206 L1004 216 C982 226 970 244 968 270 C966 320 972 380 984 440 Z" fill="#8A5A00"/>
+    <path d="M948 300 C930 296 912 290 892 276" stroke="#8A5A00" stroke-width="7" stroke-linecap="round" fill="none"/>
+    <path d="M966 296 C990 292 1012 284 1034 268" stroke="#8A5A00" stroke-width="7" stroke-linecap="round" fill="none"/>
+    <!-- Canopy -->
+    <g fill="#17503F">
+      <circle cx="878" cy="226" r="78"/>
+      <circle cx="1052" cy="224" r="80"/>
+      <circle cx="965" cy="236" r="84"/>
+    </g>
+    <g fill="#1F6B5A">
+      <circle cx="900" cy="170" r="80"/>
+      <circle cx="1030" cy="168" r="82"/>
+      <circle cx="965" cy="118" r="82"/>
+      <circle cx="965" cy="200" r="76"/>
+    </g>
+    <g fill="#E6F2EF" opacity="0.12">
+      <circle cx="935" cy="96" r="34"/>
+      <circle cx="872" cy="150" r="26"/>
+      <circle cx="1010" cy="140" r="30"/>
+    </g>
+    <!-- Wish lights -->
+    <g>
+      <circle cx="905" cy="128" r="8" fill="#F2A516"/>
+      <circle cx="1000" cy="96" r="7" fill="#E04F5F"/>
+      <circle cx="1064" cy="186" r="8" fill="#F2A516"/>
+      <circle cx="958" cy="176" r="6" fill="#FEF4DD"/>
+      <circle cx="850" cy="212" r="7" fill="#E04F5F"/>
+      <circle cx="1096" cy="238" r="6" fill="#FEF4DD"/>
+      <circle cx="1018" cy="248" r="7" fill="#F2A516"/>
+    </g>
+
+    <!-- Hanging wish letters -->
+    <g stroke="#2B2733" stroke-opacity="0.45" stroke-width="2">
+      <line x1="872" y1="286" x2="868" y2="318"/>
+      <line x1="1060" y1="290" x2="1064" y2="320"/>
+      <line x1="975" y1="306" x2="975" y2="330"/>
+    </g>
+    <g transform="rotate(-7 868 318)">
+      <rect x="826" y="318" width="84" height="104" rx="8" fill="#FFFDF8" stroke="#2B2733" stroke-opacity="0.18" stroke-width="2"/>
+      <circle cx="868" cy="330" r="4" fill="#FBF4E8" stroke="#2B2733" stroke-opacity="0.3"/>
+      <g stroke="#E0D3BC" stroke-width="1.5">
+        <line x1="836" y1="350" x2="900" y2="350"/>
+        <line x1="836" y1="366" x2="900" y2="366"/>
+        <line x1="836" y1="382" x2="900" y2="382"/>
+        <line x1="836" y1="398" x2="900" y2="398"/>
+      </g>
+      <g stroke="#5C5766" stroke-width="2" fill="none" stroke-linecap="round">
+        <path d="M838 346 q4 -4 8 0 t8 0 t8 0 t8 0 t8 0 t8 0"/>
+        <path d="M838 378 q4 -4 8 0 t8 0 t8 0 t8 0"/>
+        <path d="M838 394 q4 -4 8 0 t8 0 t8 0 t8 0 t8 0 t8 0"/>
+      </g>
+      <rect x="846" y="356" width="40" height="11" rx="2" fill="#2B2733"/>
+    </g>
+    <g transform="rotate(6 1064 320)">
+      <rect x="1022" y="320" width="84" height="104" rx="8" fill="#FFFDF8" stroke="#2B2733" stroke-opacity="0.18" stroke-width="2"/>
+      <circle cx="1064" cy="332" r="4" fill="#FBF4E8" stroke="#2B2733" stroke-opacity="0.3"/>
+      <g stroke="#E0D3BC" stroke-width="1.5">
+        <line x1="1032" y1="352" x2="1096" y2="352"/>
+        <line x1="1032" y1="368" x2="1096" y2="368"/>
+        <line x1="1032" y1="384" x2="1096" y2="384"/>
+        <line x1="1032" y1="400" x2="1096" y2="400"/>
+      </g>
+      <g stroke="#5C5766" stroke-width="2" fill="none" stroke-linecap="round">
+        <path d="M1034 364 q4 -4 8 0 t8 0 t8 0 t8 0 t8 0 t8 0"/>
+        <path d="M1034 380 q4 -4 8 0 t8 0 t8 0"/>
+        <path d="M1034 396 q4 -4 8 0 t8 0 t8 0 t8 0 t8 0"/>
+      </g>
+      <rect x="1036" y="340" width="34" height="11" rx="2" fill="#2B2733"/>
+    </g>
+    <g>
+      <rect x="950" y="330" width="50" height="40" rx="6" fill="#FEF4DD" stroke="#8A5A00" stroke-opacity="0.35" stroke-width="2"/>
+      <path d="M975 361 C962 352 958 345 963 340 C967 336 973 338 975 343 C977 338 983 336 987 340 C992 345 988 352 975 361 Z" fill="#E04F5F"/>
+    </g>
+
+    <!-- Gift at the base -->
+    <g>
+      <rect x="1004" y="396" width="70" height="46" rx="4" fill="#E04F5F"/>
+      <rect x="998" y="384" width="82" height="16" rx="4" fill="#B8303F"/>
+      <rect x="1033" y="384" width="12" height="58" fill="#F2A516"/>
+      <path d="M1039 384 C1026 368 1012 372 1018 382 Z M1039 384 C1052 368 1066 372 1060 382 Z" fill="#F2A516"/>
+    </g>
+  </g>
+</svg>
