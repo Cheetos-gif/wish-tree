@@ -19,6 +19,7 @@
     "test:tooling": "node --test scripts/tooling.test.mjs",
     "test:local": "node --test frontend/e2e/local.e2e.mjs",
     "test:contrast": "node frontend/e2e/contrast.mjs",
+    "test:lighthouse": "node frontend/e2e/lighthouse.mjs",
     "check": "pnpm run build && pnpm run check:bundle && pnpm run lint && pnpm run test && pnpm run test:tooling && pnpm run test:go && pnpm run check:generated",
     "format": "prettier --write .",
     "deploy": "pnpm --filter @wish-tree/infra run deploy",
