@@ -18,7 +18,14 @@ export default function ClaimConfirmation() {
   const q = useMyWish(wishId);
 
   if (!fresh && q.isPending) return <Loading />;
-  if (!fresh && q.isError) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
+  if (!fresh && q.isError)
+    return (
+      <ErrorState
+        error={q.error}
+        onRetry={() => q.refetch()}
+        back={{ to: '/my-wishes', label: t('nav.myWishes') }}
+      />
+    );
 
   const dropOff = fresh ? fresh.dropOff : q.data?.dropOff;
   const title = t('claimed.title');

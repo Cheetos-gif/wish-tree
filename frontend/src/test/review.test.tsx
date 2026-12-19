@@ -1,6 +1,6 @@
 import { screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { pendingWish } from './fixtures';
+import { page, pendingWish } from './fixtures';
 import { makeSession, renderApp } from './render';
 
 const routes = {
@@ -124,5 +124,64 @@ describe('reviewing a letter', () => {
     renderApp('/ngo/wishes/w1/review', { session: makeSession('ngo'), routes });
     await screen.findByLabelText('Wish, with names removed');
     expect(screen.queryByText(/The computer could not read this letter/)).not.toBeInTheDocument();
+  });
+
+  describe('when the letter is done', () => {
+    const second = { ...pendingWish, wishId: 'w2' };
+    const withQueue = (queue: (typeof pendingWish)[]) => ({
+      ...routes,
+      'GET /ngo/wishes': () => page(queue),
+    });
+
+    it('"Next letter" opens the next letter waiting for review, not the list', async () => {
+      const { user } = renderApp('/ngo/wishes/w1/review', {
+        session: makeSession('ngo'),
+        // The letter just published may still be in the list; it is never offered again.
+        routes: withQueue([pendingWish, second]),
+      });
+      await user.click(await screen.findByRole('button', { name: 'Publish wish' }));
+      const next = await screen.findByRole('link', { name: 'Next letter' });
+      expect(next).toHaveAttribute('href', '/ngo/wishes/w2/review');
+    });
+
+    it('says so, and goes back to the list, when no other letter is waiting', async () => {
+      const { user } = renderApp('/ngo/wishes/w1/review', {
+        session: makeSession('ngo'),
+        routes: withQueue([pendingWish]),
+      });
+      await user.click(await screen.findByRole('button', { name: 'Publish wish' }));
+      expect(
+        await screen.findByText('No more letters are waiting for review.'),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: 'Next letter' })).toBeNull();
+      expect(screen.getByRole('link', { name: 'Back to letters' })).toHaveAttribute(
+        'href',
+        '/ngo/wishes?status=PendingReview',
+      );
+    });
+
+    it('offers the next letter after turning a letter down too', async () => {
+      const { user } = renderApp('/ngo/wishes/w1/review', {
+        session: makeSession('ngo'),
+        routes: withQueue([pendingWish, second]),
+      });
+      await user.click(await screen.findByRole('button', { name: 'Turn down this letter' }));
+      await user.click(screen.getByLabelText("Can't read the letter"));
+      await user.click(screen.getByRole('button', { name: 'Turn down' }));
+      const next = await screen.findByRole('link', { name: 'Next letter' });
+      expect(next).toHaveAttribute('href', '/ngo/wishes/w2/review');
+    });
+
+    it('falls back to the list when the waiting letters cannot be loaded', async () => {
+      const { user } = renderApp('/ngo/wishes/w1/review', {
+        session: makeSession('ngo'),
+        routes, // no 'GET /ngo/wishes': the fake API answers 500
+      });
+      await user.click(await screen.findByRole('button', { name: 'Publish wish' }));
+      expect(await screen.findByRole('link', { name: 'Back to letters' })).toHaveAttribute(
+        'href',
+        '/ngo/wishes?status=PendingReview',
+      );
+    });
   });
 });
