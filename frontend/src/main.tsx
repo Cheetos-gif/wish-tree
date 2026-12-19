@@ -17,7 +17,7 @@ import { unconfiguredAuth } from './auth/unconfigured';
 import { config } from './config';
 import { createQueryClient } from './lib/queryClient';
 import { captureInstallPrompt } from './pwa/install';
-import { registerServiceWorker } from './pwa/register';
+import { registerServiceWorker, whenFirstScreenSettled } from './pwa/register';
 
 import type { AuthService } from './auth/types';
 
@@ -57,7 +57,12 @@ async function bootstrap() {
     </StrictMode>,
   );
 
-  if (import.meta.env.PROD || __SW_IN_DEV__) registerServiceWorker();
+  if (import.meta.env.PROD || __SW_IN_DEV__) {
+    whenFirstScreenSettled(() => registerServiceWorker(), {
+      now: () => queryClient.isFetching() > 0,
+      subscribe: (onChange) => queryClient.getQueryCache().subscribe(onChange),
+    });
+  }
 }
 
 void bootstrap();

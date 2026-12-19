@@ -7,6 +7,49 @@ let waiting: ServiceWorker | null = null;
 let reloadOnChange = false;
 
 const HOUR = 60 * 60 * 1000;
+/** The longest the worker waits for the first screen before it registers anyway. */
+const SETTLE_TIMEOUT_MS = 10_000;
+
+/**
+ * Calls `run` once, after the page has loaded, `busy` has turned false (the first screen's API
+ * calls are done) and the browser is idle, or after SETTLE_TIMEOUT_MS at the latest. On a first
+ * visit the new worker downloads every file of the app to work offline; started any earlier,
+ * that competes with the first screen on a slow phone network.
+ */
+export function whenFirstScreenSettled(
+  run: () => void,
+  busy: { now: () => boolean; subscribe: (onChange: () => void) => () => void },
+  win: Window = window,
+) {
+  let done = false;
+  let unsubscribe: (() => void) | null = null;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    unsubscribe?.();
+    win.clearTimeout(timer);
+    run();
+  };
+  const timer = win.setTimeout(finish, SETTLE_TIMEOUT_MS);
+  const idle = (then: () => void) =>
+    typeof win.requestIdleCallback === 'function'
+      ? win.requestIdleCallback(then, { timeout: 2000 })
+      : win.setTimeout(then, 0);
+  // Wait for an idle moment with no API call running; a call that starts meanwhile (the app
+  // rendered its first screen) means waiting again.
+  const check = () => {
+    if (done || busy.now()) return;
+    idle(() => {
+      if (!busy.now()) finish();
+    });
+  };
+  const afterLoad = () => {
+    unsubscribe = busy.subscribe(check);
+    check();
+  };
+  if (win.document.readyState === 'complete') afterLoad();
+  else win.addEventListener('load', afterLoad, { once: true });
+}
 
 /**
  * Registers /sw.js. A new worker waits (it doesn't take over a running page) and the update
