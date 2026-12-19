@@ -11,6 +11,7 @@ import {
   aws_amplify as amplify,
   aws_apigateway as apigw,
   aws_budgets as budgets,
+  aws_cloudwatch as cloudwatch,
   aws_cloudfront as cloudfront,
   aws_cloudfront_origins as origins,
   aws_cognito as cognito,
@@ -460,6 +461,25 @@ export class WishTreeStack extends Stack {
       }),
     );
 
+    // A letter the pipeline cannot process (after Lambda's two retries) lands here, so it is
+    // never lost silently. The alarm fires on the first message. AI extraction failures do
+    // not end up here: the pipeline turns them into a wish for manual entry.
+    const pipelineDlq = new sqs.Queue(this, 'PipelineDlq', {
+      retentionPeriod: Duration.days(14),
+      encryption: sqs.QueueEncryption.SQS_MANAGED,
+      enforceSSL: true,
+    });
+    new cloudwatch.Alarm(this, 'PipelineDlqAlarm', {
+      alarmDescription: 'A letter or thank-you note could not be processed. Check PipelineFn logs.',
+      metric: pipelineDlq.metricApproximateNumberOfMessagesVisible({
+        period: Duration.minutes(5),
+      }),
+      threshold: 1,
+      evaluationPeriods: 1,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+      treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+    });
+
     // AI pipeline stays on Node.js (separate scope).
     const pipelineFn = new nodejs.NodejsFunction(this, 'PipelineFn', {
       entry: path.join(HANDLERS_DIR, 'pipeline.ts'),
@@ -469,6 +489,7 @@ export class WishTreeStack extends Stack {
       memorySize: 512,
       logGroup: logGroup('PipelineFn'),
       reservedConcurrentExecutions: props.pipelineReservedConcurrency,
+      deadLetterQueue: pipelineDlq,
       environment: {
         ...commonEnv,
         BEDROCK_MODEL_ID: props.bedrockModelId,
