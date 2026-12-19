@@ -54,6 +54,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   const pushQueueUrl = readOptionalEnv(env, 'VAPID_PUBLIC_KEY')
     ? readOptionalEnv(env, 'PUSH_QUEUE_URL')
     : undefined;
+  const geminiApiKeyParam = readOptionalEnv(env, 'GEMINI_API_KEY_PARAM');
+  const geminiModelId = readOptionalEnv(env, 'GEMINI_MODEL_ID');
 
   const missing: string[] = [];
   if (!wishesTable) missing.push('WISHES_TABLE');
@@ -79,6 +81,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     bedrockRegion: bedrockRegion!,
     ...(awsRegion !== undefined ? { awsRegion } : {}),
     ...(pushQueueUrl !== undefined ? { pushQueueUrl } : {}),
+    ...(geminiApiKeyParam !== undefined ? { geminiApiKeyParam } : {}),
+    ...(geminiModelId !== undefined ? { geminiModelId } : {}),
   };
 }
 

@@ -53,6 +53,28 @@ describe('loadConfig', () => {
     });
   });
 
+  it('reads the optional Gemini fallback settings', () => {
+    const base = {
+      WISHES_TABLE: 'W',
+      NGOS_TABLE: 'N',
+      LETTERS_BUCKET: 'L',
+      REDACTED_BUCKET: 'R',
+      CDN_URL: 'https://cdn.example.net',
+      BEDROCK_MODEL_ID: 'm',
+      AWS_REGION: 'ap-southeast-2',
+    };
+    const off = loadConfig(base);
+    assert.equal('geminiApiKeyParam' in off, false);
+    assert.equal('geminiModelId' in off, false);
+    const on = loadConfig({
+      ...base,
+      GEMINI_API_KEY_PARAM: '/wish-tree/dev/gemini-api-key',
+      GEMINI_MODEL_ID: 'gemini-x',
+    });
+    assert.equal(on.geminiApiKeyParam, '/wish-tree/dev/gemini-api-key');
+    assert.equal(on.geminiModelId, 'gemini-x');
+  });
+
   it('reads PUSH_QUEUE_URL only when push is on (VAPID_PUBLIC_KEY set)', () => {
     const env = {
       WISHES_TABLE: 'W',

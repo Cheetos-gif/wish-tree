@@ -1,4 +1,5 @@
 import type { SendMessageCommand } from '@aws-sdk/client-sqs';
+import type { GetParameterCommand, GetParameterCommandOutput } from '@aws-sdk/client-ssm';
 import type { ConverseCommand, ConverseCommandOutput } from '@aws-sdk/client-bedrock-runtime';
 import type { DetectFacesCommand, DetectFacesCommandOutput } from '@aws-sdk/client-rekognition';
 import type {
@@ -105,6 +106,13 @@ export interface PipelineConfig {
   awsRegion?: string;
   /** Push notification queue (PUSH_QUEUE_URL), set only when push is on (VAPID_PUBLIC_KEY). */
   pushQueueUrl?: string;
+  /**
+   * SSM SecureString with the Gemini API key (GEMINI_API_KEY_PARAM). The Gemini fallback runs
+   * only when Bedrock fails and this parameter exists. Unset: no fallback.
+   */
+  geminiApiKeyParam?: string;
+  /** Gemini model for the fallback (GEMINI_MODEL_ID). Defaults to DEFAULT_GEMINI_MODEL_ID. */
+  geminiModelId?: string;
 }
 
 export type LogLevel = 'info' | 'warn' | 'error';
@@ -193,7 +201,25 @@ export interface PipelineDeps {
     rekognition?: RekognitionLikeClient;
     dynamodbDoc?: DynamoDocLikeClient;
     sqs?: SqsLikeClient;
+    ssm?: SsmLikeClient;
   };
+  /** HTTP client for the Gemini fallback. Defaults to the global fetch. */
+  fetch?: FetchLike;
+}
+
+/** The part of `fetch` the Gemini fallback uses, so tests can pass a fake HTTP client. */
+export type FetchLike = (
+  url: string,
+  init: {
+    method: 'POST';
+    headers: Record<string, string>;
+    body: string;
+    signal?: AbortSignal;
+  },
+) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>;
+
+export interface SsmLikeClient {
+  send(command: GetParameterCommand): Promise<Partial<GetParameterCommandOutput>>;
 }
 
 export interface SqsLikeClient {

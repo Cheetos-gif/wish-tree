@@ -51,6 +51,24 @@ sequenceDiagram
 
 Settings: `BEDROCK_MODEL_ID` and `BEDROCK_REGION` ([deploy](../operations/deploy.md)). The function has a 2-minute timeout and 512 MB of memory. Textract is not used: it is not available on the AWS Free plan, and Bedrock reads Hindi anyway ([AWS account limits](../operations/aws-account.md)).
 
+## The Gemini fallback
+
+Bedrock can refuse every call on a new AWS account until AWS authorizes it ([Bedrock says "Operation not allowed"](../operations/aws-account.md#bedrock-says-operation-not-allowed), issue #36). For that case the pipeline can read the letter with Google's Gemini API instead.
+
+- **It runs only when Bedrock fails**, after the Bedrock retries, and only when the SSM SecureString `/wish-tree/<stage>/gemini-api-key` exists. Without the parameter it is off, and the letter goes to manual entry as before. The function reads the key from SSM only after a Bedrock failure, and keeps it in memory for 5 minutes, so creating or deleting the parameter turns the fallback on or off without a deploy.
+- **It sends the letter photo outside AWS**, to Google. Use it only with sample letters. Keep the parameter deleted for real children's data.
+- **The model** is `gemini-3.6-flash`, with the same prompt and the same checks on the answer as Bedrock. Set `GEMINI_MODEL_ID` on the function to use another.
+- **Nothing private is logged.** The key goes in a request header, never in the URL or a log. The log records only the model, the HTTP status and Google's error status, never the answer.
+- **Permissions:** `ssm:GetParameter` on that one parameter. The parameter uses the AWS managed key `aws/ssm`, whose key policy allows SSM use, so there is no `kms:Decrypt` grant.
+
+Turn it on for a stage (the value goes in by prompt, not on the command line history):
+
+```bash
+aws ssm put-parameter --type SecureString --name /wish-tree/dev/gemini-api-key --value "$(read -rs k; echo "$k")"
+```
+
+Turn it off: `aws ssm delete-parameter --name /wish-tree/dev/gemini-api-key`.
+
 ## Its limits
 
 - **It can be wrong.** The AI can misread handwriting, miss a name or guess a price badly. NGO staff compare every wish with the original letter and fix it before they publish.
@@ -60,7 +78,7 @@ Settings: `BEDROCK_MODEL_ID` and `BEDROCK_REGION` ([deploy](../operations/deploy
 
 ## When something fails
 
-- **The AI cannot read the letter.** After the Bedrock retries above, the function still blurs the faces and saves the wish in `PendingReview`, with an empty wish text. The review page shows a notice ("The computer could not read this letter..."), and NGO staff read the original and type the wish. The API refuses to publish a wish with no text. The log records only the error name and code, never the message.
+- **The AI cannot read the letter.** After the Bedrock retries above, and the Gemini fallback when it is on, the function still blurs the faces and saves the wish in `PendingReview`, with an empty wish text. The review page shows a notice ("The computer could not read this letter..."), and NGO staff read the original and type the wish. The API refuses to publish a wish with no text. The log records only the error name and code, never the message.
 - **Any other step fails** (reading the file, blurring faces, saving). Lambda runs the event again twice. After that the event goes to the `PipelineDlq` queue, which keeps it for 14 days, and the CloudWatch alarm `PipelineDlqAlarm` goes off at the first message. The alarm publishes to the SNS topic `PipelineAlertTopic`, which emails `BUDGET_ALERT_EMAIL`; the recipient must confirm the subscription once, or no email arrives. That letter has no wish. The upload page tells NGO staff to upload it again, or tell the Wish Tree team, if it has not appeared after 10 minutes.
 
 ## Contracts with the API
@@ -69,6 +87,6 @@ Settings: `BEDROCK_MODEL_ID` and `BEDROCK_REGION` ([deploy](../operations/deploy
 - Thank-you notes go through the same private bucket: `POST /upload-url` with `purpose: thankYou` and the `wishId` returns a form for `thank-you/{ngoId}/{wishId}/{uploadId}.{ext}` and the path where the pipeline must write the redacted copy (`thank-you/{wishId}/{uploadId}.{ext}` in the redacted bucket). The NGO passes that path as `thankYouNotePath` when marking the wish `Delivered`. If the redacted copy is not there yet, the API answers `409 note_not_ready` and changes nothing; the web app then offers to mark it delivered without the note.
 - Keys whose upload id starts with `demo-` come from `scripts/seed-demo.sh`, which writes their wishes itself. The pipeline must skip them.
 - The contract lives in the code: the handler in `backend/src/handlers/pipeline.ts`, key parsing in `pipeline/keys.ts` and the types in `pipeline/types.ts`.
-- Pipeline permissions are explicit: read `letters/*`, write the redacted bucket, `PutItem` on `Wishes`, `GetItem` on `NGOs`, Rekognition, `InvokeModel` on the one Bedrock model, and `SendMessage` to its own dead-letter queue. If the pipeline needs more, add the exact action in the stack.
+- Pipeline permissions are explicit: read `letters/*`, write the redacted bucket, `PutItem` on `Wishes`, `GetItem` on `NGOs`, Rekognition, `InvokeModel` on the one Bedrock model, `GetParameter` on the Gemini key parameter, and `SendMessage` to its own dead-letter queue. If the pipeline needs more, add the exact action in the stack.
 
 **Next:** [data and privacy](data-and-privacy.md)

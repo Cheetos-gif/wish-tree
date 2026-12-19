@@ -56,7 +56,7 @@ const NON_RETRYABLE_ERROR_NAMES: ReadonlySet<string> = new Set([
 
 const RETRYABLE_HTTP_STATUS_CODES: ReadonlySet<number> = new Set([429, 500, 503]);
 
-const SYSTEM_PROMPT = [
+export const SYSTEM_PROMPT = [
   'You are a careful, privacy-preserving wish letter transcriber and extractor for a children charity in India.',
   'Read handwritten wish letters in Hindi (Devanagari script), Hinglish (Romanized Hindi), English, or mixed scripts.',
   'Transcribe and summarize the child wish faithfully while removing ALL personally identifiable information (PII).',
@@ -66,7 +66,7 @@ const SYSTEM_PROMPT = [
   'Return strictly valid JSON matching the requested schema, with no markdown fences, no commentary, and no extra text.',
 ].join(' ');
 
-const USER_PROMPT = [
+export const USER_PROMPT = [
   'Analyze the attached handwritten child wish letter image and return a single strict JSON object with these exact keys:',
   '- "wishText": string (1 to 2000 chars; natural donor-safe wish text with ALL PII removed)',
   '- "childAge": integer 0 to 18, or null if not mentioned or unclear',

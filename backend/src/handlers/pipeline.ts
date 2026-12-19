@@ -3,12 +3,19 @@ import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { RekognitionClient } from '@aws-sdk/client-rekognition';
 import { S3Client } from '@aws-sdk/client-s3';
 import { SendMessageCommand, SQSClient } from '@aws-sdk/client-sqs';
+import { SSMClient } from '@aws-sdk/client-ssm';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import type { Callback, Context, S3Event, S3EventRecord, S3Handler } from 'aws-lambda';
 import { createBedrockExtractor } from './pipeline/bedrock';
+import {
+  createGeminiExtractor,
+  DEFAULT_GEMINI_MODEL_ID,
+  withFallbackExtractor,
+} from './pipeline/gemini';
 import { deriveWishId, parseS3Key } from './pipeline/keys';
 import { createLogger } from './pipeline/logger';
 import { createImageRedactor } from './pipeline/redaction';
+import { createSecretParamLoader } from './pipeline/secret-param';
 import { createStorage, loadConfig, type StorageService } from './pipeline/storage';
 import type {
   BedrockLikeClient,
@@ -21,6 +28,7 @@ import type {
   RekognitionLikeClient,
   S3LikeClient,
   SqsLikeClient,
+  SsmLikeClient,
 } from './pipeline/types';
 
 function getSanitizedErrorDetails(err: unknown): { name: string; code?: string | number } {
@@ -63,6 +71,9 @@ export function createHandler(deps?: PipelineDeps): AsyncS3Handler {
   let cachedRekognitionClient: RekognitionLikeClient | undefined;
   let cachedDynamoDocClient: DynamoDocLikeClient | undefined;
   let cachedSqsClient: SqsLikeClient | undefined;
+  let cachedSsmClient: SsmLikeClient | undefined;
+  // Kept across invocations of a warm Lambda, so SSM is read at most every few minutes.
+  const apiKeyLoaders = new Map<string, () => Promise<string | undefined>>();
 
   const getS3Client = (): S3LikeClient => {
     if (deps?.clients?.s3) {
@@ -116,6 +127,28 @@ export function createHandler(deps?: PipelineDeps): AsyncS3Handler {
     return cachedSqsClient;
   };
 
+  const getSsmClient = (): SsmLikeClient => {
+    if (deps?.clients?.ssm) {
+      return deps.clients.ssm;
+    }
+    if (!cachedSsmClient) {
+      cachedSsmClient = new SSMClient({});
+    }
+    return cachedSsmClient;
+  };
+
+  const getApiKeyLoader = (
+    parameterName: string,
+    logger: Logger,
+  ): (() => Promise<string | undefined>) => {
+    let loader = apiKeyLoaders.get(parameterName);
+    if (!loader) {
+      loader = createSecretParamLoader({ client: getSsmClient(), parameterName, logger });
+      apiKeyLoaders.set(parameterName, loader);
+    }
+    return loader;
+  };
+
   const buildServices = (config: PipelineConfig, logger: Logger): PipelineServices => {
     const overrides = deps?.services;
     let storageInstance: StorageService | undefined;
@@ -131,14 +164,28 @@ export function createHandler(deps?: PipelineDeps): AsyncS3Handler {
       return storageInstance;
     };
 
-    const extractWish =
-      overrides?.extractWish ??
-      createBedrockExtractor({
+    const buildExtractor = (): PipelineServices['extractWish'] => {
+      const bedrock = createBedrockExtractor({
         client: getBedrockClient(config),
         modelId: config.bedrockModelId,
         region: config.bedrockRegion,
         logger,
       });
+      if (!config.geminiApiKeyParam) {
+        return bedrock;
+      }
+      // Off until the key parameter exists, and read only after Bedrock fails (issue #36).
+      // It sends the letter photo outside AWS, so keep it off for real children's data (#12).
+      const gemini = createGeminiExtractor({
+        fetch: deps?.fetch ?? ((url, init) => fetch(url, init)),
+        getApiKey: getApiKeyLoader(config.geminiApiKeyParam, logger),
+        modelId: config.geminiModelId ?? DEFAULT_GEMINI_MODEL_ID,
+        logger,
+      });
+      return withFallbackExtractor(bedrock, gemini, logger);
+    };
+
+    const extractWish = overrides?.extractWish ?? buildExtractor();
 
     const redactImage =
       overrides?.redactImage ??
