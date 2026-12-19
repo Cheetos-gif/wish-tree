@@ -2,15 +2,21 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cdnImageUrl } from '../lib/urls';
 
-/** A redacted image from our CDN. Any other URL is not shown. */
+/**
+ * A redacted image from our CDN. Any other URL is not shown. By default the image fills its
+ * box and may be cropped (`fit="cover"`, for cards and thumbnails); `fit="contain"` always
+ * shows the whole picture, for places where staff must check every edge.
+ */
 export default function WishImage({
   src,
   alt,
   className = '',
+  fit = 'cover',
 }: {
   src?: string;
   alt: string;
   className?: string;
+  fit?: 'cover' | 'contain';
 }) {
   const { t } = useTranslation();
   const [failed, setFailed] = useState(false);
@@ -32,7 +38,7 @@ export default function WishImage({
       decoding="async"
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
-      className={`bg-marigold-50 object-cover ${className}`}
+      className={`bg-marigold-50 ${fit === 'contain' ? 'object-contain' : 'object-cover'} ${className}`}
     />
   );
 }

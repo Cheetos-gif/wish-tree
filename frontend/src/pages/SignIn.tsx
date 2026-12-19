@@ -27,11 +27,26 @@ export default function SignIn() {
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
 
-  const go = (next: Step, message: string | null = null) => {
+  /**
+   * Moves to another form, which starts clean: what was typed on the last one is dropped, so a
+   * password never shows up on a form it was not typed into (a shared device would show it to
+   * the next person). `keep` is what the same person's next step needs: the email to reset a
+   * password or confirm an account, and the password too where confirming signs them in.
+   */
+  const go = (
+    next: Step,
+    message: string | null = null,
+    keep: 'nothing' | 'email' | 'emailAndPassword' = 'nothing',
+  ) => {
     setStep(next);
     setError(null);
     setInfo(message);
     setCode('');
+    if (keep === 'nothing') {
+      setEmail('');
+      setName('');
+    }
+    if (keep !== 'emailAndPassword') setPassword('');
   };
 
   const finish = (session: Session) => {
@@ -42,10 +57,10 @@ export default function SignIn() {
 
   const handleResult = async (r: SignInResult) => {
     if (r.kind === 'done') return finish(r.session);
-    if (r.kind === 'newPasswordRequired') return go('newPassword');
-    if (r.kind === 'mfaRequired') return go('mfa');
+    if (r.kind === 'newPasswordRequired') return go('newPassword', null, 'email');
+    if (r.kind === 'mfaRequired') return go('mfa', null, 'email');
     await service.resendCode(email).catch(() => undefined);
-    go('confirm', t('auth.errors.notConfirmed'));
+    go('confirm', t('auth.errors.notConfirmed'), 'emailAndPassword');
   };
 
   const run = (action: () => Promise<void>) => async (e: FormEvent) => {
@@ -127,7 +142,7 @@ export default function SignIn() {
           {showToggle}
           {submit(t('auth.signIn'))}
           <div className="flex flex-col items-start gap-1 border-t border-ink/10 pt-4">
-            <button type="button" className="btn-quiet" onClick={() => go('forgot')}>
+            <button type="button" className="btn-quiet" onClick={() => go('forgot', null, 'email')}>
               {t('auth.forgot')}
             </button>
             <p className="pt-2">{t('auth.newHere')}</p>
@@ -143,7 +158,7 @@ export default function SignIn() {
       intro: t('auth.signUpIntro'),
       onSubmit: run(async () => {
         await service.signUp(email, password, name);
-        go('confirm');
+        go('confirm', null, 'emailAndPassword');
       }),
       body: (
         <>
@@ -178,7 +193,7 @@ export default function SignIn() {
       onSubmit: run(async () => {
         await service.confirmSignUp(email, code);
         if (password) return handleResult(await service.signIn(email, password));
-        go('signIn', t('auth.confirmed'));
+        go('signIn', t('auth.confirmed'), 'email');
       }),
       body: (
         <>
@@ -231,14 +246,13 @@ export default function SignIn() {
       intro: t('auth.forgotIntro'),
       onSubmit: run(async () => {
         await service.forgotPassword(email);
-        setPassword('');
-        go('reset');
+        go('reset', null, 'email');
       }),
       body: (
         <>
           {emailField}
           {submit(t('auth.sendCode'))}
-          <button type="button" className="btn-quiet" onClick={() => go('signIn')}>
+          <button type="button" className="btn-quiet" onClick={() => go('signIn', null, 'email')}>
             {t('common.back')}
           </button>
         </>
@@ -249,8 +263,7 @@ export default function SignIn() {
       intro: t('auth.resetIntro', { email }),
       onSubmit: run(async () => {
         await service.confirmPassword(email, code, password);
-        setPassword('');
-        go('signIn', t('auth.resetDone'));
+        go('signIn', t('auth.resetDone'), 'email');
       }),
       body: (
         <>

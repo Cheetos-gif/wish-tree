@@ -69,8 +69,23 @@ export function letterImageUrl(raw: string | undefined | null): string | null {
   return u.href;
 }
 
-/** Where to go after sign-in. Only same-site paths, never "//host" or a full URL. */
+/**
+ * Where to go after sign-in: a path on this site, and nothing else. Browsers drop a tab,
+ * newline or carriage return from a URL, so "/\t/evil.com" is read as "//evil.com" and leaves
+ * the site. So a control character is refused, and the value is then resolved the way the
+ * browser will resolve it: the result must stay on this origin and must not be "//host".
+ * Returns that resolved path, query and fragment.
+ */
 export function safeNextPath(raw: string | null | undefined): string | null {
-  if (!raw || !raw.startsWith('/') || raw.startsWith('//') || raw.startsWith('/\\')) return null;
-  return raw;
+  if (!raw || !raw.startsWith('/')) return null;
+  if ([...raw].some((c) => c.charCodeAt(0) < 0x20 || c.charCodeAt(0) === 0x7f)) return null;
+  const here = window.location.origin;
+  let resolved: URL;
+  try {
+    resolved = new URL(raw, here);
+  } catch {
+    return null;
+  }
+  const path = resolved.pathname + resolved.search + resolved.hash;
+  return resolved.origin === here && !path.startsWith('//') ? path : null;
 }

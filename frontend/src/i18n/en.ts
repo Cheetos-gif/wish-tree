@@ -279,6 +279,7 @@ export const en = {
     unsaved: 'Save your changes before you publish.',
     next: 'Next letter',
     backToList: 'Back to letters',
+    noMore: 'No more letters are waiting for review.',
   },
   manage: {
     title: 'Wish details',
