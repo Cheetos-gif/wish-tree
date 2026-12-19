@@ -18,7 +18,7 @@
 
 - **Deployed:** the `dev` stage, in account 936274645053, region `ap-southeast-2`. Web app: https://wish-tree.upayan.dev. There is no `prod` stage yet.
 - **Images:** CloudFront is blocked until AWS verifies the account (issue #28). Keep `CDN_MODE=api` in the SSM config until then ([AWS account limits](aws-account.md)).
-- **AI pipeline:** implemented in `backend/src/handlers/pipeline/` (owner: @RK-NerdyBirdy). It must skip upload ids that start with `demo-`. It reads handwriting with Bedrock vision. Textract is not used.
+- **AI pipeline:** implemented in `backend/src/handlers/pipeline/` (owner: @RK-NerdyBirdy). It must skip upload ids that start with `demo-`. It reads handwriting with Bedrock vision. Textract is not used. On 19 Dec 2026 Bedrock refused every call on this account (`Operation not allowed`, issue #36): [what it is and what to do](aws-account.md#bedrock-says-operation-not-allowed). Retest before relying on the AI step.
 - **Deploys:** a merge to `main` deploys by itself ([deploy](deploy.md)).
 - **Demo data:** `scripts/seed-demo.sh` fills a deployed stack with sample data. Use it for demos and NGO staff linking.
 - **Issues:** open issues carry a severity label from `P0-blocker` to `P3-low` and one `area:` label.
