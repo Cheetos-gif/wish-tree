@@ -19,6 +19,6 @@ describe('uploading letters on the offline stack', () => {
       await screen.findByRole('heading', { name: 'All letters uploaded' }),
     ).toBeInTheDocument();
     expect(screen.getByText(/Nothing reads or redacts them here/)).toBeInTheDocument();
-    expect(screen.queryByText('They will appear in your letters to check soon.')).toBeNull();
+    expect(screen.queryByText(/should appear in your letters to check/)).toBeNull();
   });
 });

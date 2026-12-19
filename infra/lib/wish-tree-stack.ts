@@ -13,6 +13,8 @@ import {
   aws_budgets as budgets,
   aws_cloudfront as cloudfront,
   aws_cloudfront_origins as origins,
+  aws_cloudwatch as cloudwatch,
+  aws_cloudwatch_actions as cwActions,
   aws_cognito as cognito,
   aws_dynamodb as dynamodb,
   aws_iam as iam,
@@ -22,6 +24,8 @@ import {
   aws_logs as logs,
   aws_s3 as s3,
   aws_ses as ses,
+  aws_sns as sns,
+  aws_sns_subscriptions as snsSubs,
   aws_sqs as sqs,
 } from 'aws-cdk-lib';
 import { GoFunction } from '@aws-cdk/aws-lambda-go-alpha';
@@ -460,6 +464,39 @@ export class WishTreeStack extends Stack {
       }),
     );
 
+    // A letter the pipeline cannot process (after Lambda's two retries) lands here, so it is
+    // never lost silently. The alarm fires on the first message and emails the same address
+    // as the budget alerts. AI extraction failures do not end up here: the pipeline turns
+    // them into a wish for manual entry.
+    const pipelineDlq = new sqs.Queue(this, 'PipelineDlq', {
+      retentionPeriod: Duration.days(14),
+      encryption: sqs.QueueEncryption.SQS_MANAGED,
+      enforceSSL: true,
+    });
+    const pipelineAlertTopic = new sns.Topic(this, 'PipelineAlertTopic', { enforceSSL: true });
+    // The recipient must click the confirmation link AWS emails once; until then no alert is sent.
+    pipelineAlertTopic.addSubscription(new snsSubs.EmailSubscription(props.budgetAlertEmail));
+    const pipelineDlqAlarm = new cloudwatch.Alarm(this, 'PipelineDlqAlarm', {
+      alarmDescription: 'A letter or thank-you note could not be processed. Check PipelineFn logs.',
+      metric: pipelineDlq.metricApproximateNumberOfMessagesVisible({
+        period: Duration.minutes(5),
+      }),
+      threshold: 1,
+      evaluationPeriods: 1,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+      treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+    });
+    pipelineDlqAlarm.addAlarmAction(new cwActions.SnsAction(pipelineAlertTopic));
+    // enforceSSL replaces SNS's default topic policy, so CloudWatch needs an explicit allow.
+    pipelineAlertTopic.addToResourcePolicy(
+      new iam.PolicyStatement({
+        principals: [new iam.ServicePrincipal('cloudwatch.amazonaws.com')],
+        actions: ['sns:Publish'],
+        resources: [pipelineAlertTopic.topicArn],
+        conditions: { ArnEquals: { 'aws:SourceArn': pipelineDlqAlarm.alarmArn } },
+      }),
+    );
+
     // AI pipeline stays on Node.js (separate scope).
     const pipelineFn = new nodejs.NodejsFunction(this, 'PipelineFn', {
       entry: path.join(HANDLERS_DIR, 'pipeline.ts'),
@@ -469,6 +506,7 @@ export class WishTreeStack extends Stack {
       memorySize: 512,
       logGroup: logGroup('PipelineFn'),
       reservedConcurrentExecutions: props.pipelineReservedConcurrency,
+      deadLetterQueue: pipelineDlq,
       environment: {
         ...commonEnv,
         BEDROCK_MODEL_ID: props.bedrockModelId,
@@ -718,6 +756,7 @@ export class WishTreeStack extends Stack {
       uploadUrlFn,
       updateStatusFn,
       pipelineFn,
+      pipelineAlertTopic,
       rejectWishFn,
       getNgoWishFn,
       bedrockModelId: props.bedrockModelId,
@@ -755,6 +794,7 @@ function acceptNagFindings(
     rejectWishFn: lambda.IFunction;
     getNgoWishFn: lambda.IFunction;
     bedrockModelId: string;
+    pipelineAlertTopic: sns.ITopic;
   },
 ) {
   const ack = (scope: Construct, id: string, reason: string) =>
@@ -911,6 +951,11 @@ function acceptNagFindings(
     c.pipelineFn,
     'AwsSolutions-IAM5[Resource::*]',
     'rekognition:DetectFaces does not support resource-level permissions.',
+  );
+  ack(
+    c.pipelineAlertTopic,
+    'AwsSolutions-SNS2',
+    'The topic carries only an alarm name and its numbers. A customer-managed key costs about $1 a month, which the $10 budget has no room for.',
   );
   // Only for a cross-region inference profile id (apac., us., ...): see bedrockModelArns.
   const crossRegionModel = inferenceProfileModel(c.bedrockModelId);
