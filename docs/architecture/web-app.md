@@ -25,7 +25,7 @@ React 18, Vite, TypeScript, Tailwind and React Router, in `frontend/`. Mobile fi
 
 How it is built:
 
-- **Auth.** `amazon-cognito-identity-js` (SRP, so the password never leaves the browser). The API gets the Cognito ID token. Tokens are kept in `sessionStorage` (gone when the tab closes), never `localStorage`. Routes are guarded by group; the API checks the group again.
+- **Auth.** `amazon-cognito-identity-js` (SRP, so the password never leaves the browser). The API gets the Cognito ID token. Tokens are kept in `sessionStorage` (gone when the tab closes), never `localStorage`. They are short-lived (ID and access 15 minutes, refresh 1 day) and sign-out revokes the refresh token ([sign-in tokens](../operations/security.md#sign-in-tokens)). Routes are guarded by group; the API checks the group again.
 - **API client.** `openapi-fetch` typed from the generated `shared/src/api/openapi.gen.ts`, with React Query for caching and retries. Uploads use the presigned POST form with XHR for progress.
 - **Languages.** English and Hindi with `react-i18next` (`src/i18n/en.ts`, `hi.ts`); the switch is in the header and the choice is remembered. The Hindi text needs a check by a native speaker.
 - **Accessibility.** WCAG AA contrast (darker berry shades for text and buttons), 44 px tap targets, visible focus, a skip link, labelled fields with hints and errors linked by `aria-describedby`, focus moves to each new page title, the current navigation tab (also for the pages that belong to it, such as one wish) is highlighted and marked `aria-current="page"`, reduced motion respected. axe-core runs on every page in the tests; colour contrast was checked by hand against the palette because jsdom can't compute it.
