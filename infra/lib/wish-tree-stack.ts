@@ -42,6 +42,12 @@ export interface WishTreeStackProps extends StackProps {
   /** Git branch the Amplify app builds. */
   amplifyBranch: string;
   sesSenderEmail: string;
+  /**
+   * Verify this whole domain in SES (Easy DKIM) instead of the single sender address. Use it
+   * when the sender mailbox cannot receive the verification email. The sender address must
+   * be inside this domain. Add the DKIM CNAME records from the stack outputs to your DNS.
+   */
+  sesSenderDomain?: string;
   budgetAlertEmail: string;
   frontendOrigin: string;
   bedrockModelId: string;
@@ -285,9 +291,20 @@ export class WishTreeStack extends Stack {
     });
 
     // ---------- Email: SES ----------
+    if (props.sesSenderDomain && !props.sesSenderEmail.endsWith(`@${props.sesSenderDomain}`)) {
+      throw new Error('SES_SENDER_EMAIL must be an address inside SES_SENDER_DOMAIN');
+    }
     const senderIdentity = new ses.EmailIdentity(this, 'SenderIdentity', {
-      identity: ses.Identity.email(props.sesSenderEmail),
+      identity: props.sesSenderDomain
+        ? ses.Identity.domain(props.sesSenderDomain)
+        : ses.Identity.email(props.sesSenderEmail),
     });
+    if (props.sesSenderDomain) {
+      new CfnOutput(this, 'SesDkimRecords', {
+        description: 'Add these three CNAME records (name, then value) to DNS for SES DKIM.',
+        value: senderIdentity.dkimRecords.map((r) => `${r.name} ${r.value}`).join(' | '),
+      });
+    }
 
     // ---------- Queue: drop-off address emails ----------
     // A profile save queues one message per Claimed wish (ids only); a worker sends the

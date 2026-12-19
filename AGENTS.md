@@ -12,7 +12,12 @@ Workspaces: `shared`, `frontend`, `backend` (Go, plus one Node file), `infra` (C
 
 1. **`openapi/openapi.yaml` is the single source of truth for the API.** Never edit a generated file by hand. Edit the spec, then run `pnpm gen:api` and commit both generated files.
 2. **Nothing private about a child may leave the API.** Responses are built field by field in `backend/internal/wish/view.go`. Do not add a field there without checking who may see it. Never log a name, a letter text, an address or an email. See `backend/internal/logging`.
-3. **Never deploy from an agent session.** Do not run `cdk deploy`, `pnpm run deploy`, or any AWS write command. Offline synth is the limit.
+3. **Agents run the AWS commands themselves.** The owner does not type them. An agent may run the AWS CLI, `cdk bootstrap`, `cdk diff` and `cdk deploy`, `pnpm run deploy`, `scripts/seed-demo.sh`, and the Cloudflare DNS changes for the project domain. Use the profile in `.env` (`AWS_PROFILE`) and the stack region. Rules:
+   - Run `cdk diff` and `pnpm --filter @wish-tree/infra synth:check` before every deploy. Read the IAM changes.
+   - A dev deploy needs no extra approval.
+   - A prod deploy, a delete (`cdk destroy`, bucket or table removal, DNS record removal), and any spend-limit or plan change need an explicit yes from the owner in the current session.
+   - Never print or commit credentials. Never create access keys. Sign in with `aws login`.
+   - Stay inside the project account and region. Never run a command against another account.
 4. **Never commit a secret.** `.env` is ignored. Use `.env.example` for new settings.
 5. **Never force-push a shared branch.**
 
@@ -65,6 +70,6 @@ Stay inside the area you were asked to change. Touching another owner's paths ad
 ## Known state
 
 - The AI pipeline (`backend/src/handlers/pipeline.ts`) is a stub. Its contract is in the file header and in issue #2. Nothing else is missing for an end-to-end run.
-- Nothing has been deployed yet, so the Amplify build and the Cognito sign-in are unverified.
+- Deployment status: check `aws cloudformation describe-stacks` for the stacks `WishTree-<stage>`. Until the first deploy, the Amplify build and the Cognito sign-in are unverified.
 - `scripts/seed-demo.sh` fills a deployed stack with sample data, so the app works while the pipeline is a stub. The pipeline must skip upload ids that start with `demo-`.
 - Open issues carry a severity label from `P0-blocker` to `P3-low` and one `area:` label.

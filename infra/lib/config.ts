@@ -13,6 +13,8 @@ export interface DeployConfig {
   region: string;
   account?: string;
   sesSenderEmail: string;
+  /** Verify this whole domain in SES (DKIM) instead of the single sender address. */
+  sesSenderDomain?: string;
   budgetAlertEmail: string;
   frontendOrigin: string;
   bedrockModelId: string;
@@ -102,6 +104,7 @@ export function readConfig(env: Env): DeployConfig {
     region,
     account: optional('CDK_DEFAULT_ACCOUNT'),
     sesSenderEmail: required('SES_SENDER_EMAIL'),
+    sesSenderDomain: optional('SES_SENDER_DOMAIN'),
     budgetAlertEmail: required('BUDGET_ALERT_EMAIL'),
     frontendOrigin,
     bedrockModelId,

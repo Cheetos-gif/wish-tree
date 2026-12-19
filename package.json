@@ -20,7 +20,7 @@
     "test:local": "node --test frontend/e2e/local.e2e.mjs",
     "check": "pnpm run build && pnpm run check:bundle && pnpm run lint && pnpm run test && pnpm run test:tooling && pnpm run test:go && pnpm run check:generated",
     "format": "prettier --write .",
-    "deploy": "pnpm --filter @wish-tree/infra deploy",
+    "deploy": "pnpm --filter @wish-tree/infra run deploy",
     "test": "pnpm -r --if-present run test"
   },
   "devDependencies": {
