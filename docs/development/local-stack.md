@@ -61,6 +61,7 @@ The commands are the same on Linux, macOS and Windows.
 - **Hot reload.** Edits in `frontend/src` and `shared/src` reload the page; edits to Go files or `openapi/openapi.yaml` rebuild and restart the API (Air). Both watch by polling, so they work through Docker Desktop's file sharing. Changes to `package.json`, the lockfile, `go.mod` or the Vite config need `make up` to rebuild the images.
 - **Docker Desktop file sharing.** The checkout must be in a folder Docker Desktop shares (by default your home folder on macOS and any drive on Windows with the WSL 2 backend).
 - **Ports.** Everything listens on 127.0.0.1 only. If a port is taken, choose another for that command: `make up LOCAL_WEB_PORT=5174` (also `LOCAL_API_PORT`, `LOCAL_S3_PORT`, `LOCAL_MAIL_PORT`). With plain Compose, set the same variables in the environment. Keep using the same web and S3 ports afterwards: the stored sample picture links and sign-ins belong to the address they were made for, and the API refuses to start on a different one until you `make reset`.
+- **Service worker.** Off by default, so it never holds on to old files while you work. `make up LOCAL_SERVICE_WORKER=1` (or `LOCAL_SERVICE_WORKER=1 pnpm dev:frontend`) registers it on localhost; in the dev server it caches nothing. Push stays off locally: the local API has no VAPID key. To try offline use, build the app and run `pnpm --filter @wish-tree/frontend preview`.
 
 ## Editing and native tests
 

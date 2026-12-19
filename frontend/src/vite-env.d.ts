@@ -18,3 +18,5 @@ declare const __LOCAL_DEV__: boolean;
 declare const __LOCAL_WEB_ORIGIN__: string;
 /** The local S3 address the browser uses, for example http://localhost:8333. Empty outside offline mode. */
 declare const __LOCAL_S3_PUBLIC_ENDPOINT__: string;
+/** True when a dev server was started with LOCAL_SERVICE_WORKER=1. Builds always register it. */
+declare const __SW_IN_DEV__: boolean;

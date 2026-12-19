@@ -1,8 +1,14 @@
 import { Suspense } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, matchPath, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { useApi } from '../api/ApiProvider';
+import { usePushConfig } from '../api/hooks';
 import { useAuth } from '../auth/AuthProvider';
+import { forgetDevicePush, useForeignPushGuard } from '../pwa/useDevicePush';
+import InstallBanner from './InstallBanner';
 import LanguageSwitch from './LanguageSwitch';
+import OfflineBanner from './OfflineBanner';
+import UpdateBanner from './UpdateBanner';
 import { Loading } from './States';
 
 const navClass = ({ isActive }: { isActive: boolean }) =>
@@ -41,8 +47,14 @@ export default function Layout() {
   const { t } = useTranslation();
   const { status, session, hasGroup, signOut } = useAuth();
   const navigate = useNavigate();
+  const api = useApi();
+  const member = hasGroup('donor') || hasGroup('ngo');
+  const push = usePushConfig(member);
+  useForeignPushGuard();
 
   const onSignOut = async () => {
+    // While still signed in, so the server forgets this device too.
+    await forgetDevicePush(api);
     await signOut();
     navigate('/');
   };
@@ -118,6 +130,11 @@ export default function Layout() {
                 </li>
               </>
             )}
+            {member && push.data?.enabled && (
+              <li>
+                <NavTab to="/notifications">{t('nav.notifications')}</NavTab>
+              </li>
+            )}
           </ul>
         </nav>
         {__LOCAL_DEV__ && (
@@ -125,6 +142,9 @@ export default function Layout() {
             {t('local.banner')}
           </p>
         )}
+        <OfflineBanner />
+        <UpdateBanner />
+        <InstallBanner />
       </header>
       <main
         id="main"
