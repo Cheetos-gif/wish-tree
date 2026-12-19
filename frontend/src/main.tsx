@@ -16,8 +16,13 @@ import { createCognitoAuth } from './auth/cognito';
 import { unconfiguredAuth } from './auth/unconfigured';
 import { config } from './config';
 import { createQueryClient } from './lib/queryClient';
+import { captureInstallPrompt } from './pwa/install';
+import { registerServiceWorker } from './pwa/register';
 
 import type { AuthService } from './auth/types';
+
+// Before React mounts: the browser fires its install event early, and only once.
+captureInstallPrompt();
 
 async function bootstrap() {
   let auth: AuthService;
@@ -51,6 +56,8 @@ async function bootstrap() {
       </QueryClientProvider>
     </StrictMode>,
   );
+
+  if (import.meta.env.PROD || __SW_IN_DEV__) registerServiceWorker();
 }
 
 void bootstrap();

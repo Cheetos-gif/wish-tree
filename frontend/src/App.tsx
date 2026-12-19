@@ -2,6 +2,9 @@ import { lazy } from 'react';
 import { Route, Routes } from 'react-router-dom';
 import Layout from './components/Layout';
 import RequireGroup from './components/RequireGroup';
+import type { Group } from './auth/types';
+
+const SIGNED_IN_GROUPS: readonly Group[] = ['donor', 'ngo'];
 
 // Each route is its own chunk: donors on phones never download the NGO screens.
 const WishBoard = lazy(() => import('./pages/WishBoard'));
@@ -19,6 +22,7 @@ const NgoWishes = lazy(() => import('./pages/NgoWishes'));
 const ReviewWish = lazy(() => import('./pages/ReviewWish'));
 const NgoManageWish = lazy(() => import('./pages/NgoManageWish'));
 const NgoProfile = lazy(() => import('./pages/NgoProfile'));
+const NotificationSettings = lazy(() => import('./pages/NotificationSettings'));
 const NotFound = lazy(() => import('./pages/NotFound'));
 
 export default function App() {
@@ -99,6 +103,14 @@ export default function App() {
           element={
             <RequireGroup group="ngo">
               <NgoProfile />
+            </RequireGroup>
+          }
+        />
+        <Route
+          path="/notifications"
+          element={
+            <RequireGroup group={SIGNED_IN_GROUPS}>
+              <NotificationSettings />
             </RequireGroup>
           }
         />

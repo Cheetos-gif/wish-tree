@@ -30,6 +30,8 @@ services:
       LOCAL_API_PROXY_TARGET: http://api:8080
       LOCAL_WEB_ORIGIN: http://localhost:${LOCAL_WEB_PORT:-5173}
       LOCAL_S3_PUBLIC_ENDPOINT: http://localhost:${LOCAL_S3_PORT:-8333}
+      # 1: register the service worker (notifications only, no caching) on localhost.
+      LOCAL_SERVICE_WORKER: ${LOCAL_SERVICE_WORKER:-0}
     ports:
       - 127.0.0.1:${LOCAL_WEB_PORT:-5173}:5173
     volumes:
