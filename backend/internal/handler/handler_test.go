@@ -49,7 +49,7 @@ type env struct {
 	api       *handler.API
 }
 
-func newEnv(t *testing.T) *env {
+func newEnv(t *testing.T, opts ...wish.Option) *env {
 	t.Helper()
 	e := &env{
 		db:        newFakeDynamo(),
@@ -64,9 +64,11 @@ func newEnv(t *testing.T) *env {
 		mail.NewSender(e.ses, "wishtree@example.com"),
 		store.NewObjects(e.s3, "redacted"),
 		cdn+"/",
-		wish.WithClock(func() time.Time { return fixedNow }),
-		wish.WithLetters(store.NewLetters(e.letters, e.letters, "letters-bucket")),
-		wish.WithDropOffQueue(store.NewDropOffQueue(e.sqs, "https://sqs.example.com/drop-off")),
+		append([]wish.Option{
+			wish.WithClock(func() time.Time { return fixedNow }),
+			wish.WithLetters(store.NewLetters(e.letters, e.letters, "letters-bucket")),
+			wish.WithDropOffQueue(store.NewDropOffQueue(e.sqs, "https://sqs.example.com/drop-off")),
+		}, opts...)...,
 	)
 	e.api = handler.New(handler.Deps{
 		Wishes:        svc,

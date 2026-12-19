@@ -53,6 +53,24 @@ describe('loadConfig', () => {
     });
   });
 
+  it('reads PUSH_QUEUE_URL only when push is on (VAPID_PUBLIC_KEY set)', () => {
+    const env = {
+      WISHES_TABLE: 'W',
+      NGOS_TABLE: 'N',
+      LETTERS_BUCKET: 'L',
+      REDACTED_BUCKET: 'R',
+      CDN_URL: 'https://cdn.example.net',
+      BEDROCK_MODEL_ID: 'm',
+      AWS_REGION: 'ap-south-1',
+      PUSH_QUEUE_URL: 'https://sqs.example.com/push',
+    };
+    assert.equal(loadConfig(env).pushQueueUrl, undefined);
+    assert.equal(
+      loadConfig({ ...env, VAPID_PUBLIC_KEY: 'BKey' }).pushQueueUrl,
+      'https://sqs.example.com/push',
+    );
+  });
+
   it('throws a descriptive error naming missing env vars', () => {
     assert.throws(
       () =>

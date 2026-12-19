@@ -148,6 +148,48 @@
           "KeyType": "HASH"
         }
       ]
+    },
+    {
+      "TableName": "wish-tree-local-push-subscriptions",
+      "BillingMode": "PAY_PER_REQUEST",
+      "AttributeDefinitions": [
+        {
+          "AttributeName": "userId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "subscriptionId",
+          "AttributeType": "S"
+        },
+        {
+          "AttributeName": "ngoId",
+          "AttributeType": "S"
+        }
+      ],
+      "KeySchema": [
+        {
+          "AttributeName": "userId",
+          "KeyType": "HASH"
+        },
+        {
+          "AttributeName": "subscriptionId",
+          "KeyType": "RANGE"
+        }
+      ],
+      "GlobalSecondaryIndexes": [
+        {
+          "IndexName": "ngoId-index",
+          "KeySchema": [
+            {
+              "AttributeName": "ngoId",
+              "KeyType": "HASH"
+            }
+          ],
+          "Projection": {
+            "ProjectionType": "ALL"
+          }
+        }
+      ]
     }
   ]
 }

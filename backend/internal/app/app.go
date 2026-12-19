@@ -6,18 +6,24 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
+	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	cip "github.com/aws/aws-sdk-go-v2/service/cognitoidentityprovider"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/sesv2"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
+	"github.com/aws/aws-sdk-go-v2/service/ssm"
 
 	"github.com/Cheetos-gif/wish-tree/backend/internal/config"
 	"github.com/Cheetos-gif/wish-tree/backend/internal/handler"
 	"github.com/Cheetos-gif/wish-tree/backend/internal/logging"
 	"github.com/Cheetos-gif/wish-tree/backend/internal/mail"
+	"github.com/Cheetos-gif/wish-tree/backend/internal/push"
 	"github.com/Cheetos-gif/wish-tree/backend/internal/store"
 	"github.com/Cheetos-gif/wish-tree/backend/internal/web"
 	"github.com/Cheetos-gif/wish-tree/backend/internal/wish"
@@ -46,6 +52,18 @@ func New(ctx context.Context, log *slog.Logger) (*handler.API, error) {
 	st := store.New(dynamodb.NewFromConfig(awsCfg), store.Tables{
 		Wishes: cfg.WishesTable, NGOs: cfg.NGOsTable, Donors: cfg.DonorsTable,
 	})
+	sqsClient := sqs.NewFromConfig(awsCfg)
+	pushWiring := wish.Push{
+		PublicKey: cfg.VAPIDPublicKey,
+		Store:     store.NewPushSubscriptions(dynamodb.NewFromConfig(awsCfg), cfg.PushTable),
+		Queue:     store.NewPushQueue(sqsClient, cfg.PushQueue),
+	}
+	if cfg.VAPIDPublicKey != "" && cfg.VAPIDKeyParam != "" {
+		pushWiring.Sender = push.NewSender(cfg.VAPIDPublicKey, cfg.SenderEmail,
+			vapidKeyLoader(ssm.NewFromConfig(awsCfg), cfg.VAPIDKeyParam),
+			&http.Client{Timeout: 10 * time.Second})
+		pushWiring.Members = push.NewMembers(cip.NewFromConfig(awsCfg), cfg.UserPoolID)
+	}
 	svc := wish.NewService(
 		st,
 		mail.NewSender(sesv2.NewFromConfig(awsCfg), cfg.SenderEmail),
@@ -53,7 +71,8 @@ func New(ctx context.Context, log *slog.Logger) (*handler.API, error) {
 		cfg.CDNURL,
 		wish.WithLogger(log),
 		wish.WithLetters(store.NewLetters(s3Client, presign, cfg.LettersBucket)),
-		wish.WithDropOffQueue(store.NewDropOffQueue(sqs.NewFromConfig(awsCfg), cfg.DropOffQueue)),
+		wish.WithDropOffQueue(store.NewDropOffQueue(sqsClient, cfg.DropOffQueue)),
+		wish.WithPush(pushWiring),
 	)
 	return handler.New(handler.Deps{
 		Wishes:        svc,
@@ -61,4 +80,15 @@ func New(ctx context.Context, log *slog.Logger) (*handler.API, error) {
 		LettersBucket: cfg.LettersBucket,
 		Web:           web.Responder{AllowOrigin: cfg.FrontendOrigin, Log: log},
 	}), nil
+}
+
+// vapidKeyLoader reads the VAPID private key from an SSM SecureString.
+func vapidKeyLoader(client *ssm.Client, name string) push.KeyLoader {
+	return func(ctx context.Context) (string, error) {
+		out, err := client.GetParameter(ctx, &ssm.GetParameterInput{Name: &name, WithDecryption: aws.Bool(true)})
+		if err != nil {
+			return "", err
+		}
+		return aws.ToString(out.Parameter.Value), nil
+	}
 }

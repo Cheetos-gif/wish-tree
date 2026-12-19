@@ -45,7 +45,7 @@ export function buildApiDefinition(stack: Stack, opts: ApiDefinitionOptions): Js
   const corsHeaders = {
     'Access-Control-Allow-Origin': `'${opts.allowOrigin}'`,
     'Access-Control-Allow-Headers': "'Content-Type,Authorization'",
-    'Access-Control-Allow-Methods': "'GET,POST,PUT,PATCH,OPTIONS'",
+    'Access-Control-Allow-Methods': "'GET,POST,PUT,PATCH,DELETE,OPTIONS'",
   };
   const used = new Set<string>();
   const paths = spec.paths as Record<string, Json>;

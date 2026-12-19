@@ -32,7 +32,7 @@ import { GoFunction } from '@aws-cdk/aws-lambda-go-alpha';
 import type { Construct } from 'constructs';
 import { buildApiDefinition } from './api-definition';
 import { bedrockModelArns, inferenceProfileModel } from './config';
-import { appSecurityHeaders } from './security-headers';
+import { SPA_REWRITE_SOURCE, appSecurityHeaders } from './security-headers';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const BACKEND_DIR = path.join(ROOT_DIR, 'backend');
@@ -66,6 +66,11 @@ export interface WishTreeStackProps extends StackProps {
   sesSandboxRecipients?: string[];
   /** Optional reserved concurrency for the AI pipeline (needs account headroom, see README). */
   pipelineReservedConcurrency?: number;
+  /**
+   * VAPID public key for Web Push. Unset: push notifications are off. The private key is an
+   * SSM SecureString at /wish-tree/<stage>/vapid-private-key, created by hand (docs/operations/deploy.md).
+   */
+  vapidPublicKey?: string;
 }
 
 /** API Gateway limits. Low on purpose: a hackathon demo on a $10 budget. */
@@ -75,6 +80,9 @@ export const API_THROTTLE = {
   methods: {
     '/wishes/{wishId}/claim/POST': { rateLimit: 2, burstLimit: 5 },
     '/upload-url/POST': { rateLimit: 2, burstLimit: 5 },
+    // Each test sends a notification to every device of the caller.
+    '/push/test/POST': { rateLimit: 1, burstLimit: 2 },
+    '/push/subscriptions/PUT': { rateLimit: 2, burstLimit: 5 },
   },
 } as const;
 
@@ -239,6 +247,18 @@ export class WishTreeStack extends Stack {
       tableName: name('donors'),
       partitionKey: { name: 'donorId', type: dynamodb.AttributeType.STRING },
       ...tableDefaults,
+    });
+    // Web Push subscriptions: one item per browser of a user. NGO staff items carry ngoId,
+    // so the worker can find every device of one NGO (sparse index).
+    const pushTable = new dynamodb.Table(this, 'PushSubscriptionsTable', {
+      tableName: name('push-subscriptions'),
+      partitionKey: { name: 'userId', type: dynamodb.AttributeType.STRING },
+      sortKey: { name: 'subscriptionId', type: dynamodb.AttributeType.STRING },
+      ...tableDefaults,
+    });
+    pushTable.addGlobalSecondaryIndex({
+      indexName: 'ngoId-index',
+      partitionKey: { name: 'ngoId', type: dynamodb.AttributeType.STRING },
     });
 
     // ---------- Storage: S3 server access logs (who read or wrote a letter) ----------
@@ -415,6 +435,22 @@ export class WishTreeStack extends Stack {
       deadLetterQueue: { queue: dropOffDlq, maxReceiveCount: 5 },
     });
 
+    // ---------- Queue: push notifications ----------
+    // Claims, status changes and new letters queue one event (ids only); a worker sends the
+    // notifications, so no API call waits on a push service.
+    const pushDlq = new sqs.Queue(this, 'PushDlq', {
+      retentionPeriod: Duration.days(14),
+      encryption: sqs.QueueEncryption.SQS_MANAGED,
+      enforceSSL: true,
+    });
+    const pushQueue = new sqs.Queue(this, 'PushQueue', {
+      visibilityTimeout: Duration.seconds(360), // AWS advice: 6x the worker's 60 s timeout
+      encryption: sqs.QueueEncryption.SQS_MANAGED,
+      enforceSSL: true,
+      deadLetterQueue: { queue: pushDlq, maxReceiveCount: 5 },
+    });
+    const vapidKeyParam = `/wish-tree/${props.stage}/vapid-private-key`;
+
     // ---------- Lambdas ----------
     const commonEnv = {
       WISHES_TABLE: wishesTable.tableName,
@@ -425,15 +461,18 @@ export class WishTreeStack extends Stack {
       CDN_URL: cdnUrl,
       SES_SENDER_EMAIL: props.sesSenderEmail,
       DROP_OFF_QUEUE_URL: dropOffQueue.queueUrl,
+      PUSH_SUBSCRIPTIONS_TABLE: pushTable.tableName,
+      PUSH_QUEUE_URL: pushQueue.queueUrl,
+      ...(props.vapidPublicKey ? { VAPID_PUBLIC_KEY: props.vapidPublicKey } : {}),
     };
     // API handlers: Go on provided.al2023 / arm64, one binary per backend/cmd/<operationId>.
-    const goFn = (name: string, operationId: string) =>
+    const goFn = (name: string, operationId: string, timeout = Duration.seconds(15)) =>
       new GoFunction(this, name, {
         entry: path.join(BACKEND_DIR, 'cmd', operationId),
         moduleDir: BACKEND_DIR,
         runtime: lambda.Runtime.PROVIDED_AL2023,
         architecture: lambda.Architecture.ARM_64,
-        timeout: Duration.seconds(15),
+        timeout,
         memorySize: 256,
         environment: { ...commonEnv, FRONTEND_ORIGIN: props.frontendOrigin },
         logGroup: logGroup(name),
@@ -455,6 +494,21 @@ export class WishTreeStack extends Stack {
     const getNgoWishFn = goFn('GetNgoWishFn', 'getNgoWish');
     const listMyWishesFn = goFn('ListMyWishesFn', 'listMyWishes');
     const getMyWishFn = goFn('GetMyWishFn', 'getMyWish');
+    const getPushConfigFn = goFn('GetPushConfigFn', 'getPushConfig');
+    const savePushSubscriptionFn = goFn('SavePushSubscriptionFn', 'savePushSubscription');
+    const deletePushSubscriptionFn = goFn('DeletePushSubscriptionFn', 'deletePushSubscription');
+    const sendTestPushFn = goFn('SendTestPushFn', 'sendTestPush');
+    // Not an API route: fed by the push queue. Sends to each device in turn, so it gets longer.
+    const sendPushNotificationsFn = goFn(
+      'SendPushNotificationsFn',
+      'sendPushNotifications',
+      Duration.seconds(60),
+    );
+    sendPushNotificationsFn.addEnvironment('VAPID_PRIVATE_KEY_PARAM', vapidKeyParam);
+    sendPushNotificationsFn.addEnvironment('USER_POOL_ID', userPool.userPoolId);
+    sendPushNotificationsFn.addEventSource(
+      new eventSources.SqsEventSource(pushQueue, { batchSize: 5, reportBatchItemFailures: true }),
+    );
     // Not an API route: fed by the drop-off queue.
     const sendDropOffEmailsFn = goFn('SendDropOffEmailsFn', 'sendDropOffEmails');
     sendDropOffEmailsFn.addEventSource(
@@ -576,6 +630,40 @@ export class WishTreeStack extends Stack {
     allow(listMyWishesFn, ['dynamodb:Query'], [indexArn('donorId-claimedAt-index')]);
     allow(getMyWishFn, ['dynamodb:GetItem'], [wishesTable.tableArn, ngosTable.tableArn]);
 
+    // Push notifications. Saving counts the caller's devices first (Query on the base table).
+    allow(savePushSubscriptionFn, ['dynamodb:Query', 'dynamodb:PutItem'], [pushTable.tableArn]);
+    allow(deletePushSubscriptionFn, ['dynamodb:DeleteItem'], [pushTable.tableArn]);
+    // Every function that triggers a notification queues an event.
+    for (const fn of [sendTestPushFn, claimWishFn, updateStatusFn, pipelineFn]) {
+      allow(fn, ['sqs:SendMessage'], [pushQueue.queueArn]);
+    }
+    // The worker finds the devices (by user, or by NGO on the index) and deletes expired ones.
+    allow(
+      sendPushNotificationsFn,
+      ['dynamodb:Query'],
+      [pushTable.tableArn, `${pushTable.tableArn}/index/ngoId-index`],
+    );
+    allow(sendPushNotificationsFn, ['dynamodb:DeleteItem'], [pushTable.tableArn]);
+    // Before an NGO notification it checks each subscriber is still staff of that NGO
+    // (ngo group and custom:ngoId), so someone removed from an NGO stops getting them.
+    allow(
+      sendPushNotificationsFn,
+      ['cognito-idp:AdminGetUser', 'cognito-idp:AdminListGroupsForUser'],
+      [userPool.userPoolArn],
+    );
+    // The private key, a SecureString under the AWS managed key (its key policy allows SSM use).
+    allow(
+      sendPushNotificationsFn,
+      ['ssm:GetParameter'],
+      [
+        this.formatArn({
+          service: 'ssm',
+          resource: 'parameter',
+          resourceName: vapidKeyParam.slice(1),
+        }),
+      ],
+    );
+
     // AI pipeline (teammate's scope): only what the TODO in pipeline.ts needs. Read the
     // uploaded letter, write the redacted image, create the wish, read its NGO. Add actions
     // here explicitly if the pipeline grows; don't go back to the broad grant* helpers.
@@ -584,7 +672,12 @@ export class WishTreeStack extends Stack {
       ['s3:GetObject'],
       [lettersBucket.arnForObjects('letters/*'), lettersBucket.arnForObjects('thank-you/*')],
     );
-    allow(pipelineFn, ['s3:PutObject'], [redactedBucket.arnForObjects('*')]);
+    // Only the two prefixes the pipeline writes (backend/src/handlers/pipeline/keys.ts).
+    allow(
+      pipelineFn,
+      ['s3:PutObject'],
+      [redactedBucket.arnForObjects('wishes/*'), redactedBucket.arnForObjects('thank-you/*')],
+    );
     allow(pipelineFn, ['dynamodb:PutItem'], [wishesTable.tableArn]);
     allow(pipelineFn, ['dynamodb:GetItem'], [ngosTable.tableArn]);
     pipelineFn.addToRolePolicy(
@@ -638,6 +731,10 @@ export class WishTreeStack extends Stack {
       getNgoWish: getNgoWishFn,
       listMyWishes: listMyWishesFn,
       getMyWish: getMyWishFn,
+      getPushConfig: getPushConfigFn,
+      savePushSubscription: savePushSubscriptionFn,
+      deletePushSubscription: deletePushSubscriptionFn,
+      sendTestPush: sendTestPushFn,
     };
     const api = new apigw.SpecRestApi(this, 'Api', {
       restApiName: name('api'),
@@ -702,8 +799,7 @@ export class WishTreeStack extends Stack {
       customRules: [
         // SPA fallback for React Router
         {
-          source:
-            '</^[^.]+$|\\.(?!(css|gif|ico|jpg|js|png|txt|svg|woff|woff2|ttf|map|json|webp)$)([^.]+$)/>',
+          source: SPA_REWRITE_SOURCE,
           target: '/index.html',
           status: '200',
         },
@@ -944,8 +1040,13 @@ function acceptNagFindings(
   );
   ack(
     c.pipelineFn,
-    'AwsSolutions-IAM5[Resource::<RedactedBucket083B01E6.Arn>/*]',
-    'Writes redacted images; the key layout belongs to the pipeline, which is not written yet.',
+    'AwsSolutions-IAM5[Resource::<RedactedBucket083B01E6.Arn>/wishes/*]',
+    'Writes redacted letters at wishes/{ngoId}/{uploadId}; upload ids are random, so keys are not known in advance.',
+  );
+  ack(
+    c.pipelineFn,
+    'AwsSolutions-IAM5[Resource::<RedactedBucket083B01E6.Arn>/thank-you/*]',
+    'Writes redacted thank-you notes at thank-you/{wishId}/{uploadId}; upload ids are random.',
   );
   ack(
     c.pipelineFn,
