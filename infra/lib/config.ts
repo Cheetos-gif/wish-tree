@@ -13,6 +13,12 @@ export interface DeployConfig {
   region: string;
   account?: string;
   sesSenderEmail: string;
+  /**
+   * How redacted images reach browsers. `cloudfront` (default) uses a CloudFront distribution.
+   * `api` serves them through a small public API Gateway in front of the redacted bucket, for
+   * accounts where CloudFront is not yet available (see the README, "Account limits").
+   */
+  cdnMode: 'cloudfront' | 'api';
   /** Verify this whole domain in SES (DKIM) instead of the single sender address. */
   sesSenderDomain?: string;
   budgetAlertEmail: string;
@@ -83,6 +89,11 @@ export function readConfig(env: Env): DeployConfig {
     );
   }
 
+  const cdnMode = optional('CDN_MODE') ?? 'cloudfront';
+  if (cdnMode !== 'cloudfront' && cdnMode !== 'api') {
+    throw new Error('CDN_MODE must be "cloudfront" or "api"');
+  }
+
   // API Gateway and S3 CORS both allow exactly one origin.
   const frontendOrigin = optional('FRONTEND_ORIGIN') ?? 'http://localhost:5173';
   if (!ORIGIN_RE.test(frontendOrigin)) {
@@ -105,6 +116,7 @@ export function readConfig(env: Env): DeployConfig {
     account: optional('CDK_DEFAULT_ACCOUNT'),
     sesSenderEmail: required('SES_SENDER_EMAIL'),
     sesSenderDomain: optional('SES_SENDER_DOMAIN'),
+    cdnMode,
     budgetAlertEmail: required('BUDGET_ALERT_EMAIL'),
     frontendOrigin,
     bedrockModelId,

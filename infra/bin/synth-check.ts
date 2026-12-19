@@ -19,15 +19,18 @@ const { context } = JSON.parse(
 const app = new App({ outdir, context });
 // Placeholder settings through the same parser as a real deploy. Two stages, so the check
 // also proves two copies of the stack can share one account (no fixed resource names).
-for (const [stage, modelId] of [
-  ['dev', 'apac.anthropic.claude-placeholder-v1:0'],
-  ['prod', 'anthropic.claude-placeholder-v1:0'],
+for (const [stage, modelId, cdnMode] of [
+  ['dev', 'apac.anthropic.claude-placeholder-v1:0', 'cloudfront'],
+  ['prod', 'anthropic.claude-placeholder-v1:0', 'cloudfront'],
+  // The CloudFront-free image path, for accounts that cannot create a distribution yet.
+  ['imgapi', 'anthropic.claude-placeholder-v1:0', 'api'],
 ] as const) {
   const { region, ...props } = readConfig({
     STAGE: stage,
     SES_SENDER_EMAIL: 'sender@example.com',
     BUDGET_ALERT_EMAIL: 'budget@example.com',
     BEDROCK_MODEL_ID: modelId,
+    CDN_MODE: cdnMode,
     SES_SANDBOX_RECIPIENTS: 'demo-donor@example.com',
   });
   new WishTreeStack(app, stackName(stage), {
