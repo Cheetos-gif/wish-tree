@@ -10,6 +10,9 @@ import {
 import { config } from '../config';
 import { sessionFromIdToken, type AuthService, type Session, type SignInResult } from './types';
 
+/** How long sign-out waits for Cognito to revoke the tokens before it signs out here anyway. */
+const REVOKE_TIMEOUT_MS = 3000;
+
 /**
  * Tokens live in sessionStorage, not localStorage: they are gone when the tab closes, and a
  * shared phone at an NGO office doesn't keep someone signed in for days. If storage is
@@ -175,7 +178,21 @@ export function createCognitoAuth(): AuthService {
 
     signOut: async () => {
       pending = null;
-      pool.getCurrentUser()?.signOut();
+      const user = pool.getCurrentUser();
+      if (user) {
+        // Without a callback the library only clears its local data. With one it also revokes
+        // the refresh token at Cognito, so a copy of the token (the tokens sit in sessionStorage,
+        // where a script on the page can read them) stops working now, not in a day. A slow or
+        // failed revoke must never keep someone signed in on this device, so it is capped.
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+          new Promise<void>((resolve) => user.signOut(() => resolve())),
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, REVOKE_TIMEOUT_MS);
+          }),
+        ]);
+        clearTimeout(timer);
+      }
       storage.clear();
     },
   };
