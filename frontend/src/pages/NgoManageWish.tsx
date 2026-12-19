@@ -47,7 +47,14 @@ export default function NgoManageWish() {
   const [result, setResult] = useState<string | null>(null);
 
   if (q.isPending) return <Loading />;
-  if (q.isError) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
+  if (q.isError)
+    return (
+      <ErrorState
+        error={q.error}
+        onRetry={() => q.refetch()}
+        back={{ to: '/ngo/wishes', label: t('review.backToList') }}
+      />
+    );
   const wish = q.data;
 
   const onNote = async (e: ChangeEvent<HTMLInputElement>) => {

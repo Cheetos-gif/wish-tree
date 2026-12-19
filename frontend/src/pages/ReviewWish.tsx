@@ -89,7 +89,14 @@ export default function ReviewWish() {
   }, [wish, form]);
 
   if (q.isPending) return <Loading />;
-  if (q.isError) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
+  if (q.isError)
+    return (
+      <ErrorState
+        error={q.error}
+        onRetry={() => q.refetch()}
+        back={{ to: '/ngo/wishes', label: t('review.backToList') }}
+      />
+    );
   if (!wish || !form) return <Loading />;
 
   const title = t('review.title');

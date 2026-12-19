@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { errorKey } from '../api/errors';
+import { Link } from 'react-router-dom';
+import { errorKey, isFailure } from '../api/errors';
 
 export function Loading({ label }: { label?: string }) {
   const { t } = useTranslation();
@@ -15,15 +16,34 @@ export function Loading({ label }: { label?: string }) {
   );
 }
 
-export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
+/**
+ * A failed load. "Try again" only helps when the fault may pass. For 403 and 404 it never
+ * will, so those get a link to somewhere that works instead: `back`, or the wish board.
+ */
+export function ErrorState({
+  error,
+  onRetry,
+  back,
+}: {
+  error: unknown;
+  onRetry?: () => void;
+  back?: { to: string; label: string };
+}) {
   const { t } = useTranslation();
+  const hopeless = isFailure(error, 'forbidden') || isFailure(error, 'not_found');
   return (
     <div role="alert" className="card border-berry-700/30 bg-berry-50">
       <p className="font-semibold text-ink">{t(errorKey(error))}</p>
-      {onRetry && (
-        <button type="button" className="btn-secondary mt-4" onClick={onRetry}>
-          {t('common.retry')}
-        </button>
+      {hopeless ? (
+        <Link to={back?.to ?? '/'} className="btn-secondary mt-4">
+          {back?.label ?? t('access.goHome')}
+        </Link>
+      ) : (
+        onRetry && (
+          <button type="button" className="btn-secondary mt-4" onClick={onRetry}>
+            {t('common.retry')}
+          </button>
+        )
       )}
     </div>
   );
