@@ -42,6 +42,8 @@ export interface WishTreeStackProps extends StackProps {
   /** Git branch the Amplify app builds. */
   amplifyBranch: string;
   sesSenderEmail: string;
+  /** `api` serves redacted images through API Gateway instead of CloudFront. */
+  cdnMode: 'cloudfront' | 'api';
   /**
    * Verify this whole domain in SES (Easy DKIM) instead of the single sender address. Use it
    * when the sender mailbox cannot receive the verification email. The sender address must
@@ -281,14 +283,102 @@ export class WishTreeStack extends Stack {
       autoDeleteObjects: true,
     });
     // The only origin is the redacted bucket. The letters bucket is never behind CloudFront.
-    const distribution = new cloudfront.Distribution(this, 'RedactedCdn', {
-      defaultBehavior: {
-        origin: origins.S3BucketOrigin.withOriginAccessControl(redactedBucket),
-        viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
-        allowedMethods: cloudfront.AllowedMethods.ALLOW_GET_HEAD,
-        responseHeadersPolicy: cloudfront.ResponseHeadersPolicy.SECURITY_HEADERS,
-      },
-    });
+    let distribution: cloudfront.Distribution | undefined;
+    let imageApi: apigw.RestApi | undefined;
+    let imageRole: iam.Role | undefined;
+    let cdnOrigin: string;
+    let cdnUrl: string;
+    if (props.cdnMode === 'cloudfront') {
+      distribution = new cloudfront.Distribution(this, 'RedactedCdn', {
+        defaultBehavior: {
+          origin: origins.S3BucketOrigin.withOriginAccessControl(redactedBucket),
+          viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+          allowedMethods: cloudfront.AllowedMethods.ALLOW_GET_HEAD,
+          responseHeadersPolicy: cloudfront.ResponseHeadersPolicy.SECURITY_HEADERS,
+        },
+      });
+      cdnOrigin = `https://${distribution.distributionDomainName}`;
+      cdnUrl = cdnOrigin;
+    } else {
+      // CloudFront-free path. A separate API (no Lambda, so no dependency cycle with the main
+      // API) reads the redacted bucket directly. The role can read only wishes/* and thank-you/*.
+      imageRole = new iam.Role(this, 'ImageApiRole', {
+        assumedBy: new iam.ServicePrincipal('apigateway.amazonaws.com'),
+      });
+      imageRole.addToPolicy(
+        new iam.PolicyStatement({
+          actions: ['s3:GetObject'],
+          resources: [
+            redactedBucket.arnForObjects('wishes/*'),
+            redactedBucket.arnForObjects('thank-you/*'),
+          ],
+        }),
+      );
+      imageApi = new apigw.RestApi(this, 'ImageApi', {
+        restApiName: name('images'),
+        description: 'Public read of redacted images only.',
+        endpointTypes: [apigw.EndpointType.REGIONAL],
+        binaryMediaTypes: ['image/*'],
+        cloudWatchRole: false,
+        deployOptions: {
+          stageName: 'img',
+          throttlingRateLimit: 100,
+          throttlingBurstLimit: 200,
+          accessLogDestination: new apigw.LogGroupLogDestination(logGroup('ImageApiAccess')),
+          accessLogFormat: apigw.AccessLogFormat.custom(
+            JSON.stringify({
+              requestId: apigw.AccessLogField.contextRequestId(),
+              time: apigw.AccessLogField.contextRequestTime(),
+              status: apigw.AccessLogField.contextStatus(),
+              latencyMs: apigw.AccessLogField.contextResponseLatency(),
+            }),
+          ),
+        },
+      });
+      const imageHeaders = {
+        'method.response.header.Content-Type': 'integration.response.header.Content-Type',
+        'method.response.header.Cache-Control': "'public, max-age=86400'",
+        'method.response.header.X-Content-Type-Options': "'nosniff'",
+      };
+      imageApi.root.addResource('{key+}').addMethod(
+        'GET',
+        new apigw.AwsIntegration({
+          service: 's3',
+          integrationHttpMethod: 'GET',
+          path: `${redactedBucket.bucketName}/{key}`,
+          options: {
+            credentialsRole: imageRole,
+            requestParameters: { 'integration.request.path.key': 'method.request.path.key' },
+            integrationResponses: [
+              { statusCode: '200', responseParameters: imageHeaders },
+              // S3 answers 403 for a missing key when the role cannot list the bucket.
+              {
+                statusCode: '404',
+                selectionPattern: '4\\d\\d',
+                responseTemplates: {
+                  'application/json': '{"error":{"code":"not_found","message":"No such image."}}',
+                },
+              },
+            ],
+          },
+        }),
+        {
+          authorizationType: apigw.AuthorizationType.NONE,
+          requestParameters: { 'method.request.path.key': true },
+          methodResponses: [
+            {
+              statusCode: '200',
+              responseParameters: Object.fromEntries(
+                Object.keys(imageHeaders).map((h) => [h, true]),
+              ),
+            },
+            { statusCode: '404' },
+          ],
+        },
+      );
+      cdnOrigin = `https://${imageApi.restApiId}.execute-api.${this.region}.${this.urlSuffix}`;
+      cdnUrl = `${cdnOrigin}/img`;
+    }
 
     // ---------- Email: SES ----------
     if (props.sesSenderDomain && !props.sesSenderEmail.endsWith(`@${props.sesSenderDomain}`)) {
@@ -328,7 +418,7 @@ export class WishTreeStack extends Stack {
       DONORS_TABLE: donorsTable.tableName,
       LETTERS_BUCKET: lettersBucket.bucketName,
       REDACTED_BUCKET: redactedBucket.bucketName,
-      CDN_URL: `https://${distribution.distributionDomainName}`,
+      CDN_URL: cdnUrl,
       SES_SENDER_EMAIL: props.sesSenderEmail,
       DROP_OFF_QUEUE_URL: dropOffQueue.queueUrl,
     };
@@ -550,6 +640,9 @@ export class WishTreeStack extends Stack {
         }),
       ),
     });
+    // The image API logs access too. API Gateway needs the account-level log role (created with
+    // the main API) before any stage can enable access logs, so create the stage after it.
+    if (imageApi) imageApi.deploymentStage.node.addDependency(api);
     // Group membership (ngo / donor) is enforced in the handlers from the cognito:groups claim.
     for (const [operationId, f] of Object.entries(apiFunctions)) {
       f.addPermission(`${operationId}ApiInvoke`, {
@@ -559,7 +652,6 @@ export class WishTreeStack extends Stack {
     }
 
     // ---------- Hosting: Amplify (connect the GitHub repo in the Amplify console) ----------
-    const cdnUrl = `https://${distribution.distributionDomainName}`;
     const amplifyApp = new amplify.CfnApp(this, 'AmplifyApp', {
       name: name('web'),
       platform: 'WEB',
@@ -570,7 +662,7 @@ export class WishTreeStack extends Stack {
       customHeaders: appSecurityHeaders({
         apiOrigin: `https://${api.restApiId}.execute-api.${this.region}.${this.urlSuffix}`,
         cognitoOrigin: `https://cognito-idp.${this.region}.${this.urlSuffix}`,
-        cdnOrigin: cdnUrl,
+        cdnOrigin,
         lettersOrigin: `https://${lettersBucket.bucketRegionalDomainName}`,
       }),
       customRules: [
@@ -624,6 +716,8 @@ export class WishTreeStack extends Stack {
       userPool,
       api,
       distribution,
+      imageApi,
+      imageRole,
       accessLogsBucket,
       uploadUrlFn,
       updateStatusFn,
@@ -655,7 +749,9 @@ function acceptNagFindings(
   c: {
     userPool: cognito.UserPool;
     api: apigw.SpecRestApi;
-    distribution: cloudfront.Distribution;
+    distribution?: cloudfront.Distribution;
+    imageApi?: apigw.RestApi;
+    imageRole?: iam.Role;
     accessLogsBucket: s3.Bucket;
     uploadUrlFn: lambda.IFunction;
     updateStatusFn: lambda.IFunction;
@@ -710,22 +806,61 @@ function acceptNagFindings(
   );
 
   // CloudFront (serves only the redacted bucket)
-  ack(c.distribution, 'AwsSolutions-CFR1', 'No country restriction needed for redacted images.');
-  ack(
-    c.distribution,
-    'AwsSolutions-CFR2',
-    'WAF is over budget. The distribution serves only redacted, public-by-design images.',
-  );
-  ack(
-    c.distribution,
-    'AwsSolutions-CFR3',
-    'Standard logging needs an ACL-enabled bucket. The origin bucket has S3 access logs instead.',
-  );
-  ack(
-    c.distribution,
-    'AwsSolutions-CFR4',
-    'Uses the default *.cloudfront.net certificate, which cannot set a minimum TLS version. Needs a custom domain and ACM cert.',
-  );
+  if (c.distribution) {
+    ack(c.distribution, 'AwsSolutions-CFR1', 'No country restriction needed for redacted images.');
+    ack(
+      c.distribution,
+      'AwsSolutions-CFR2',
+      'WAF is over budget. The distribution serves only redacted, public-by-design images.',
+    );
+    ack(
+      c.distribution,
+      'AwsSolutions-CFR3',
+      'Standard logging needs an ACL-enabled bucket. The origin bucket has S3 access logs instead.',
+    );
+    ack(
+      c.distribution,
+      'AwsSolutions-CFR4',
+      'Uses the default *.cloudfront.net certificate, which cannot set a minimum TLS version. Needs a custom domain and ACM cert.',
+    );
+  }
+
+  // Image API (CDN_MODE=api): public read of redacted images only
+  if (c.imageApi) {
+    ack(
+      c.imageApi,
+      'AwsSolutions-APIG2',
+      'The only route is a GET with a path key. The role limits it to wishes/* and thank-you/*.',
+    );
+    ack(
+      c.imageApi,
+      'AwsSolutions-APIG3',
+      'WAF is over budget. The API serves only redacted, public-by-design images.',
+    );
+    ack(
+      c.imageApi,
+      'AwsSolutions-APIG4',
+      'Redacted images are public by design (same as the CloudFront path). No authorizer.',
+    );
+    ack(c.imageApi, 'AwsSolutions-COG4', 'No Cognito authorizer: redacted images are public.');
+    ack(
+      c.imageApi,
+      'AwsSolutions-APIG6',
+      'Access logs are on. Execution logging needs the account-level API Gateway log role and adds little for a single S3 read route.',
+    );
+  }
+  if (c.imageRole) {
+    ack(
+      c.imageRole,
+      'AwsSolutions-IAM5[Resource::<RedactedBucket083B01E6.Arn>/wishes/*]',
+      'Read access to the redacted wishes prefix, objects only.',
+    );
+    ack(
+      c.imageRole,
+      'AwsSolutions-IAM5[Resource::<RedactedBucket083B01E6.Arn>/thank-you/*]',
+      'Read access to the redacted thank-you prefix, objects only.',
+    );
+  }
 
   // S3
   ack(c.accessLogsBucket, 'AwsSolutions-S1', 'This is the access log bucket itself.');
