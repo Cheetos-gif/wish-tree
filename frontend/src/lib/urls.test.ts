@@ -12,6 +12,8 @@ describe('cdnImageUrl', () => {
     ['javascript:alert(1)', null],
     ['data:image/png;base64,AAAA', null],
     ['//d111.cloudfront.net/a.png', null],
+    // The offline dev server's local CDN is never accepted outside it.
+    ['http://localhost:5173/cdn/wishes/a.png', null],
     ['', null],
     [undefined, null],
   ])('%s -> %s', (raw, want) => {
@@ -32,6 +34,7 @@ describe('letterImageUrl', () => {
     ['https://b.s3.ap-south-1.amazonaws.com.evil.com/x.jpg', false],
     ['https://evil.com/b.s3.amazonaws.com/x.jpg', false],
     ['https://d111.cloudfront.net/x.jpg', false],
+    ['http://localhost:8333/wish-tree-local-letters/letters/a.jpg?X-Amz-Signature=1', false],
   ])('%s allowed: %s', (raw, ok) => {
     expect(letterImageUrl(raw) !== null).toBe(ok);
   });

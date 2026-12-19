@@ -121,12 +121,13 @@ How it is built:
 | Folder                                                   | What's in it                                                                                   |
 | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | `shared/`                                                | `@wish-tree/shared`: `Wish`, `NGO`, `Donor`, `WishStatus`, API types in `src/api` (generated)  |
-| `frontend/`                                              | React web app (see Web app); tests in `src/test`                                               |
+| `frontend/`                                              | React web app (see Web app); tests in `src/test`, Compose end-to-end test in `e2e/`            |
 | `openapi/`                                               | `openapi.yaml`, the API contract                                                               |
 | `backend/`                                               | Go module: `cmd/<handler>` per Lambda, `internal/` packages; `src/handlers/pipeline.ts` (Node) |
-| `scripts/`                                               | `gen-api.sh`, `check-generated.sh`, `check-go.sh`, `seed-demo.sh` (demo data)                  |
+| `scripts/`                                               | `gen-api.mjs`, `check-go.mjs`, `local*.mjs` (Node), `seed-demo.sh` (AWS demo data, Bash)       |
 | `infra/`                                                 | AWS CDK app (`bin/`), the stack, settings and security headers (`lib/`)                        |
 | `amplify.yml`                                            | Amplify Hosting build for the monorepo                                                         |
+| `Dockerfile`, `compose.yaml`, `Makefile`, `docker/local` | The offline development stack (see Run it locally)                                             |
 | `eslint.config.mjs`, `.prettierrc`, `tsconfig.base.json` | shared tooling config                                                                          |
 | `.github/`                                               | `CODEOWNERS` (who reviews what) and the `check.yml` pull request workflow                      |
 | `AGENTS.md`                                              | Rules for AI coding agents: golden rules, checks, conventions                                  |
@@ -147,36 +148,81 @@ Work in your own area. A change outside it adds a required reviewer, which is fi
 
 Issues carry a severity label (`P0-blocker` to `P3-low`) and one `area:` label, so you can filter the list to your own work. AI coding agents: read [`AGENTS.md`](AGENTS.md).
 
-## Local setup
+## Run it locally (offline)
 
-Prereqs: Node 20+ (`.nvmrc`), npm 10+, Git, Go 1.26+ (backend). Optional: [golangci-lint](https://golangci-lint.run) v2. For deploying: AWS CLI with a configured profile. CDK builds the Go Lambdas with your local Go; without Go it falls back to Docker.
+The whole app runs on your machine with Docker: the web app, the Go API and local stand-ins for DynamoDB (DynamoDB Local), S3 (SeaweedFS), SQS (ElasticMQ) and email (Mailpit). It needs no AWS account, credentials or paid API, and it never reads the root `.env`.
+
+**To run the stack** you only need Docker Desktop (Windows, macOS) or Docker Engine (Linux) with Linux containers and Docker Compose 2.24.0 or newer. GNU Make is optional: every `make` target is one `docker compose` command. On Windows, run them in PowerShell or Command Prompt; WSL and Git Bash are not needed. The images are published for x86-64 and ARM64 (Apple silicon, Windows on ARM, Linux ARM64).
 
 ```bash
 git clone https://github.com/Cheetos-gif/wish-tree.git
 cd wish-tree
-npm install
-cp .env.example .env        # fill in values; never commit .env
-npm run dev                 # frontend at http://localhost:5173
+make up        # or: docker compose up --build --detach --wait web api
 ```
 
-Without the `VITE_*` values the app still opens: pages say the app is not connected to a server yet, and sign-in fails with a general error. Fill them from the stack outputs to use a deployed stack.
+The first start downloads images and packages, so it needs the internet; after that it runs offline. Then open:
 
-Checks:
+| What        | Address                                                    |
+| ----------- | ---------------------------------------------------------- |
+| Web app     | http://localhost:5173                                      |
+| API         | http://localhost:8080 (the web app reaches it as `/api`)   |
+| Email inbox | http://localhost:8025 (Mailpit: every email the app sends) |
+| S3          | http://localhost:8333 (only for upload and review links)   |
 
-- `npm run build`: type-checks every workspace, builds the frontend.
-- `npm run lint`: ESLint + Prettier check. `npm run format` fixes formatting.
-- `npm test`: the web app tests (Vitest, Testing Library, axe-core) and the infra settings tests. The photo tests (`*.browser.test.ts`) run in a real Chromium through Playwright: run `npx playwright install chromium` in `frontend/` once, or have Google Chrome installed.
-- `npm run test:go`: `gofmt`, `go vet`, `golangci-lint` (if installed) and `go test -race ./...` for `backend/`.
-- `npm run check:generated`: fails if the generated API types are out of date with the spec.
-- `npm run synth:check -w infra`: synthesizes a `dev` and a `prod` stack with placeholder settings, no AWS account needed. Builds the Go binaries, runs cdk-nag (AwsSolutions) and fails on any unacknowledged finding or on a resource name the two stages would share.
-- `npm run check`: build, lint, tests, Go checks and the generated-types check together.
+**Signing in.** The sign-in page lists five sample accounts instead of a password form: two donors (`donor@local.test`, `donor2@local.test`) and staff of the three sample NGOs (`ngo1@local.test` to `ngo3@local.test`). Pick one and sign in. A banner on every page, in English and Hindi, says this is the local test version. Sign-up, email confirmation, password reset and MFA are Cognito features and exist only in a deployed stack.
 
-CI (`.github/workflows/check.yml`) runs `npm run check` and `synth:check` on every pull request, with Node 22 and the Go version from `backend/go.mod`. It has no AWS credentials.
+**The AI step does not run locally.** Reading letters (Textract), finding faces (Rekognition) and writing the wish card (Bedrock) need AWS. An NGO upload goes through the real presigned form (same type, size and key checks) into the local private bucket, and the upload page says no wish will be made from it. The sample wishes already have their redacted pictures. Marking a wish delivered with a new thank-you photo answers "note not ready", because no redacted copy is made; the sample Delivered wish shows its existing thank-you picture.
+
+Commands (the same on Linux, macOS and Windows):
+
+| Command                              | Docker Compose equivalent                                               | What it does                                                                               |
+| ------------------------------------ | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `make up`                            | `docker compose up --build --detach --wait web api`                     | Start in the background; returns when the web app and API are healthy                      |
+| `make dev`                           | `docker compose up --build web api`                                     | Same, in the foreground; Ctrl+C stops it                                                   |
+| `make down`                          | `docker compose down`                                                   | Stop; keeps all local data                                                                 |
+| `make logs` / `make status`          | `docker compose logs --follow web api` / `docker compose ps`            | Follow the logs / list the containers                                                      |
+| `make seed`                          | `docker compose run --rm --build init node scripts/local-init.mjs seed` | Insert missing sample data again; never overwrites                                         |
+| `make doctor`                        | `docker version`, `docker compose version`, `docker compose config`     | Check Docker, the Compose version and `compose.yaml`                                       |
+| `make setup`                         | `docker compose build web api init`                                     | Build the images without starting                                                          |
+| `make check`                         | `docker compose run --build --rm --no-deps checks`                      | Every repository check (`pnpm check` and the offline synth) in a container with no network |
+| `make reset CONFIRM=wish-tree-local` | `docker compose down --volumes`, then `make up`                         | Delete all local data of this stack and start again                                        |
+
+`make` adds `--project-name wish-tree-local`. Without Make or Docker Compose on the command line, `pnpm dev` (and `node scripts/local.mjs up`, `down`, `seed` or `doctor`) runs the same commands.
+
+- **Your data stays.** Claims, NGO edits, sign-ins, uploads and emails live in Docker volumes and survive `make down`, restarts and `make up`. Starting again only adds sample data that is missing; it never overwrites a change or brings back a letter an NGO turned down. Only `make reset CONFIRM=wish-tree-local` deletes it.
+- **Hot reload.** Edits in `frontend/src` and `shared/src` reload the page; edits to Go files or `openapi/openapi.yaml` rebuild and restart the API (Air). Both watch by polling, so they work through Docker Desktop's file sharing. Changes to `package.json`, the lockfile, `go.mod` or the Vite config need `make up` to rebuild the images.
+- **Docker Desktop file sharing.** The checkout must be in a folder Docker Desktop shares (by default your home folder on macOS and any drive on Windows with the WSL 2 backend).
+- **Ports.** Everything listens on 127.0.0.1 only. If a port is taken, choose another for that command: `make up LOCAL_WEB_PORT=5174` (also `LOCAL_API_PORT`, `LOCAL_S3_PORT`, `LOCAL_MAIL_PORT`). With plain Compose, set the same variables in the environment. Keep using the same web and S3 ports afterwards: the stored sample picture links and sign-ins belong to the address they were made for, and the API refuses to start on a different one until you `make reset`.
+
+**For editing and native tests** you also need the tools in Local setup below. `make gen` (`pnpm gen:api`) needs Node, pnpm and Go. `make smoke` (`pnpm test:local`) needs Node, pnpm and Playwright Chromium (`pnpm --filter @wish-tree/frontend exec playwright install chromium`); it starts a separate Compose project, `wish-tree-smoke`, on ports 15173, 18080, 18333 and 18025, tests sign-in, claims, emails, the NGO review, uploads and restarts in a browser, and deletes only that project's containers and volumes at the end.
+
+## Local setup
+
+Prereqs: Node 22.13+ (`.nvmrc` pins 22.24.0), pnpm 11.28.6 (`corepack enable` or `npm install -g pnpm@11.28.6`), Git, Go 1.26+ (backend) with a C compiler for the race tests. Optional: [golangci-lint](https://golangci-lint.run) v2.14.0. For deploying: AWS CLI with a configured profile. CDK builds the Go Lambdas with your local Go; without Go it falls back to Docker.
+
+```bash
+git clone https://github.com/Cheetos-gif/wish-tree.git
+cd wish-tree
+pnpm install --frozen-lockfile
+```
+
+Checks (the root `pnpm-lock.yaml` is the only lockfile):
+
+- `pnpm build`: type-checks every workspace, builds the frontend.
+- `pnpm lint`: ESLint + Prettier check. `pnpm format` fixes formatting.
+- `pnpm test`: the web app tests (Vitest, Testing Library, axe-core) and the infra settings tests. The photo tests (`*.browser.test.ts`) run in a real Chromium through Playwright: run `pnpm --filter @wish-tree/frontend exec playwright install chromium` once, or have Google Chrome installed.
+- `pnpm test:tooling`: tests for the Node scripts in `scripts/`.
+- `pnpm test:go`: `gofmt`, `go vet`, `golangci-lint` (if installed) and `go test -race ./...` for `backend/`. Without a C compiler it fails and points to `make check`.
+- `pnpm check:generated`: fails if the generated API types are out of date with the spec. It generates into a temporary folder and never changes your checkout.
+- `pnpm --filter @wish-tree/infra synth:check`: synthesizes a `dev` and a `prod` stack with placeholder settings, no AWS account needed. Builds the Go binaries, runs cdk-nag (AwsSolutions) and fails on any unacknowledged finding or on a resource name the two stages would share.
+- `pnpm check`: build, lint, tests, tooling tests, Go checks and the generated-types check together.
+
+CI (`.github/workflows/check.yml`) runs on every pull request with Node from `.nvmrc` and Go 1.26.4, and has no AWS credentials. On Linux it runs `pnpm check` (Go tests with `-race`) and `synth:check`. On Linux, macOS and Windows it runs the tooling tests, the TypeScript build, the generated-type check and `go test ./...`. A separate Linux job runs `pnpm test:local` against an isolated Compose project.
 
 ### Changing the API
 
 1. Edit `openapi/openapi.yaml`. Keep to OpenAPI 3.0 features (API Gateway imports 3.0; CDK relabels the file and adds the AWS integrations in `infra/lib/api-definition.ts`).
-2. `npm run gen:api` regenerates `backend/internal/api/api.gen.go` (oapi-codegen, types only) and `shared/src/api/openapi.gen.ts` (openapi-typescript). Commit both.
+2. `pnpm gen:api` regenerates `backend/internal/api/api.gen.go` (oapi-codegen, types only) and `shared/src/api/openapi.gen.ts` (openapi-typescript). Commit both.
 3. A new route needs a handler in `backend/cmd/<operationId>/main.go` and an entry in `apiFunctions` in the stack; synth fails if the two don't match.
 4. `WishStatus` in `shared/src/status.ts` must keep the same values as the spec enum; the shared build fails otherwise.
 
@@ -187,13 +233,13 @@ One person deploys the shared dev stack; everyone else points their `.env` at it
 1. Configure credentials: `aws configure sso` (or `aws configure`), set `AWS_PROFILE` in `.env`.
 2. Fill the infra values in `.env` (all listed in `.env.example`):
    - `STAGE` (default `dev`): names the stack `WishTree-<stage>` and every fixed resource name, so stages can share an account.
-   - `WISH_TREE_REGION` (default `ap-south-1`). The stack ignores `AWS_REGION`, so a CLI profile can't move it by accident.
+   - `WISH_TREE_REGION` (default `ap-south-1`; `.env.example` sets `ap-southeast-2`). The stack ignores `AWS_REGION`, so a CLI profile can't move it by accident. A project from "Sign up for AWS (new)" is locked to one region (Sydney for India), so use that region there.
    - `SES_SENDER_EMAIL`, `BUDGET_ALERT_EMAIL`, and in the SES sandbox `SES_SANDBOX_RECIPIENTS`.
-   - `BEDROCK_MODEL_ID` and `BEDROCK_REGION` (default: the stack region). An id that starts with `in.`, `apac.`, `us.`, `eu.` or `global.` is a cross-region inference profile; the stack then allows the profile and its model in any region of that geography. `apac.` keeps letters in Asia Pacific, `in.` keeps them in India. Read the account limits below first: on an account from the new AWS experience, use a plain model id.
+   - `BEDROCK_MODEL_ID` and `BEDROCK_REGION` (default: the stack region). The model must accept images: the pipeline has Bedrock read the handwriting, because Textract is not available on the AWS Free plan. `.env.example` uses `amazon.nova-pro-v1:0` (in-region in Sydney). An id that starts with `in.`, `apac.`, `us.`, `eu.` or `global.` is a cross-region inference profile; the stack then allows the profile and its model in any region of that geography. Read the account limits below first: on an account from the new AWS experience, use a plain model id.
    - `FRONTEND_ORIGIN`: exactly one origin (no list, no `*`). It is the only origin API CORS and the letters bucket CORS allow, so local dev and the Amplify site can't both work against one deploy.
    - `AMPLIFY_BRANCH` (default `main`).
-3. Once per account and region: `npm run bootstrap -w infra`.
-4. `npm run deploy`. Approve the IAM changes.
+3. Once per account and region: `pnpm --filter @wish-tree/infra bootstrap`.
+4. `pnpm run deploy`. Approve the IAM changes.
 5. Confirm the emails AWS sends: the SES sender verification and the Budgets subscription.
 6. Email (SES). New accounts are in the SES sandbox: mail only goes to verified addresses. Either verify each demo donor address (SES console → Identities → Create identity → Email address, then click the link) and list them in `SES_SANDBOX_RECIPIENTS` so the Lambdas may send to them, or request production access (SES console → Account dashboard → Request production access). Lambdas may send only from `SES_SENDER_EMAIL`.
 7. Bedrock: in the Bedrock console (region `BEDROCK_REGION`) → Model access, enable the model behind `BEDROCK_MODEL_ID`.

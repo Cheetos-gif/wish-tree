@@ -3,26 +3,25 @@
   "version": "0.1.0",
   "private": true,
   "description": "Wish Tree - Winter Hacks (WeMakeDevs x AWS Builder Center)",
-  "workspaces": [
-    "shared",
-    "backend",
-    "frontend",
-    "infra"
-  ],
+  "packageManager": "pnpm@11.28.6",
   "engines": {
-    "node": ">=20"
+    "node": ">=22.13"
   },
   "scripts": {
-    "dev": "npm run dev -w frontend",
-    "build": "npm run build --workspaces --if-present",
+    "dev": "node scripts/local.mjs dev",
+    "dev:frontend": "pnpm --filter @wish-tree/frontend dev --mode offline",
+    "build": "pnpm -r --if-present run build",
     "lint": "eslint . && prettier --check .",
-    "gen:api": "./scripts/gen-api.sh",
-    "check:generated": "./scripts/check-generated.sh",
-    "test:go": "./scripts/check-go.sh",
-    "check": "npm run build && npm run lint && npm test && npm run test:go && npm run check:generated",
+    "gen:api": "node scripts/gen-api.mjs",
+    "check:generated": "node scripts/gen-api.mjs --check",
+    "check:bundle": "node scripts/check-bundle.mjs",
+    "test:go": "node scripts/check-go.mjs",
+    "test:tooling": "node --test scripts/tooling.test.mjs",
+    "test:local": "node --test frontend/e2e/local.e2e.mjs",
+    "check": "pnpm run build && pnpm run check:bundle && pnpm run lint && pnpm run test && pnpm run test:tooling && pnpm run test:go && pnpm run check:generated",
     "format": "prettier --write .",
-    "deploy": "npm run deploy -w infra",
-    "test": "npm run test --workspaces --if-present"
+    "deploy": "pnpm --filter @wish-tree/infra run deploy",
+    "test": "pnpm -r --if-present run test"
   },
   "devDependencies": {
     "@eslint/js": "^9.15.0",

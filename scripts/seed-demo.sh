@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Separate AWS CLI + Bash tool, not part of the local workflow (`make up` seeds the offline stack).
 # Demo data for a deployed stack. Sample data only: no real children, letters, NGOs, people
 # or addresses. demo-ngo-3 has no drop-off address, so you can demo the "no address yet" notice.
 #

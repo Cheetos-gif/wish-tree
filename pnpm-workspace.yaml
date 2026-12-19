@@ -1,0 +1,18 @@
+# pnpm workspace: one root lockfile (pnpm-lock.yaml) for every package.
+packages:
+  - shared
+  - backend
+  - frontend
+  - infra
+
+# Only these dependencies may run install scripts (native binaries). Nothing else does.
+allowBuilds:
+  esbuild: true
+  sharp: true
+
+minimumReleaseAgeExclude:
+  - '@tanstack/query-core@5.108.8'
+  - '@tanstack/react-query@5.108.8'
+
+# Isolated node_modules: a package sees only the dependencies it declares.
+nodeLinker: isolated

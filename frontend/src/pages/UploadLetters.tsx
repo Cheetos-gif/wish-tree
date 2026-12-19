@@ -95,6 +95,11 @@ export default function UploadLetters() {
     <section className="space-y-6">
       <PageTitle title={t('upload.title')}>{t('upload.title')}</PageTitle>
       <p className="max-w-prose">{t('upload.intro')}</p>
+      {__LOCAL_DEV__ && (
+        <Notice tone="warning">
+          <p>{t('local.uploadNotice')}</p>
+        </Notice>
+      )}
 
       <div className="card space-y-3">
         <input
@@ -184,7 +189,7 @@ export default function UploadLetters() {
       {allDone ? (
         <div className="card space-y-3 border-pine/30 bg-pine-50" role="status">
           <h2 className="text-xl font-semibold">{t('upload.allDoneTitle')}</h2>
-          <p>{t('upload.allDoneText')}</p>
+          <p>{__LOCAL_DEV__ ? t('local.uploadDoneText') : t('upload.allDoneText')}</p>
           <div className="flex flex-wrap gap-3">
             <Link to="/ngo/wishes?status=PendingReview" className="btn-primary">
               {t('upload.toReview')}

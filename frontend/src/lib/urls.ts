@@ -10,11 +10,47 @@ const httpsUrl = (raw: string | undefined | null): URL | null => {
   }
 };
 
+/** The private letters bucket of the offline stack. Its objects are only reached presigned. */
+const LOCAL_LETTERS_PATH = '/wish-tree-local-letters/letters/';
+
+/**
+ * Offline dev server only: an http URL on exactly `origin` under `prefix`, with no user info,
+ * no dot segments (raw or encoded) and no backslashes. Never a general http or localhost rule.
+ */
+function localUrl(raw: string | undefined | null, origin: string, prefix: string): URL | null {
+  if (!raw || !origin) return null;
+  let u: URL;
+  let base: URL;
+  try {
+    u = new URL(raw);
+    base = new URL(origin);
+  } catch {
+    return null;
+  }
+  const path = raw.slice(u.origin.length).split(/[?#]/)[0] ?? '';
+  if (
+    u.protocol !== 'http:' ||
+    u.origin !== base.origin ||
+    u.username ||
+    u.password ||
+    /\.\.|%2e|%2f|%5c|\\/i.test(path) ||
+    !u.pathname.startsWith(prefix) ||
+    u.pathname.length === prefix.length
+  ) {
+    return null;
+  }
+  return u;
+}
+
 /**
  * Only images from our own CDN (the redacted bucket) are shown. Anything else, including
  * a URL that merely starts with the CDN host, is dropped.
  */
 export function cdnImageUrl(raw: string | undefined | null, cdnUrl = config.cdnUrl): string | null {
+  if (__LOCAL_DEV__) {
+    // The local /cdn route on the configured web origin (served through the Vite proxy).
+    return localUrl(raw, __LOCAL_WEB_ORIGIN__, '/cdn/')?.href ?? null;
+  }
   const u = httpsUrl(raw);
   const cdn = httpsUrl(cdnUrl);
   if (!u || !cdn || u.origin !== cdn.origin) return null;
@@ -23,6 +59,11 @@ export function cdnImageUrl(raw: string | undefined | null, cdnUrl = config.cdnU
 
 /** The original letter is a presigned S3 URL. Only accept an https S3 host. */
 export function letterImageUrl(raw: string | undefined | null): string | null {
+  if (__LOCAL_DEV__) {
+    // A presigned GET on the local S3 address, for the private letters bucket only.
+    const u = localUrl(raw, __LOCAL_S3_PUBLIC_ENDPOINT__, LOCAL_LETTERS_PATH);
+    return u && u.searchParams.has('X-Amz-Signature') ? u.href : null;
+  }
   const u = httpsUrl(raw);
   if (!u || !/^[a-z0-9.-]+\.s3[.-]([a-z0-9-]+\.)?amazonaws\.com$/.test(u.hostname)) return null;
   return u.href;

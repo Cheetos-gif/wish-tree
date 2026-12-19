@@ -1,8 +1,10 @@
 import { defineConfig, mergeConfig } from 'vitest/config';
 import viteConfig from './vite.config';
 
+// vite.config.ts is a function of the command and mode; tests use the normal serve shape, so
+// __LOCAL_DEV__ is false here. The local-unit project in vitest.workspace.ts turns it on.
 export default mergeConfig(
-  viteConfig,
+  viteConfig({ command: 'serve', mode: 'test' }),
   defineConfig({
     test: {
       environment: 'jsdom',

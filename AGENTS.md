@@ -4,15 +4,20 @@ Instructions for AI coding agents working in this repository. Humans: read `READ
 
 ## What this repository is
 
-Wish Tree is an npm workspace monorepo on AWS. NGO staff upload photos of children's wish letters. A pipeline reads and redacts them. NGO staff approve each wish. Donors claim wishes and send gifts to the NGO, never to the child.
+Wish Tree is a pnpm workspace monorepo on AWS. NGO staff upload photos of children's wish letters. A pipeline reads and redacts them. NGO staff approve each wish. Donors claim wishes and send gifts to the NGO, never to the child.
 
 Workspaces: `shared`, `frontend`, `backend` (Go, plus one Node file), `infra` (CDK).
 
 ## Golden rules
 
-1. **`openapi/openapi.yaml` is the single source of truth for the API.** Never edit a generated file by hand. Edit the spec, then run `npm run gen:api` and commit both generated files.
+1. **`openapi/openapi.yaml` is the single source of truth for the API.** Never edit a generated file by hand. Edit the spec, then run `pnpm gen:api` and commit both generated files.
 2. **Nothing private about a child may leave the API.** Responses are built field by field in `backend/internal/wish/view.go`. Do not add a field there without checking who may see it. Never log a name, a letter text, an address or an email. See `backend/internal/logging`.
-3. **Never deploy from an agent session.** Do not run `cdk deploy`, `npm run deploy`, or any AWS write command. Offline synth is the limit.
+3. **Agents run the AWS commands themselves.** The owner does not type them. An agent may run the AWS CLI, `cdk bootstrap`, `cdk diff` and `cdk deploy`, `pnpm run deploy`, `scripts/seed-demo.sh`, and the Cloudflare DNS changes for the project domain. Use the profile in `.env` (`AWS_PROFILE`) and the stack region. Rules:
+   - Run `cdk diff` and `pnpm --filter @wish-tree/infra synth:check` before every deploy. Read the IAM changes.
+   - A dev deploy needs no extra approval.
+   - A prod deploy, a delete (`cdk destroy`, bucket or table removal, DNS record removal), and any spend-limit or plan change need an explicit yes from the owner in the current session.
+   - Never print or commit credentials. Never create access keys. Sign in with `aws login`.
+   - Stay inside the project account and region. Never run a command against another account.
 4. **Never commit a secret.** `.env` is ignored. Use `.env.example` for new settings.
 5. **Never force-push a shared branch.**
 
@@ -20,15 +25,15 @@ Workspaces: `shared`, `frontend`, `backend` (Go, plus one Node file), `infra` (C
 
 Run these after your last edit. Do not run them between edits.
 
-| Change                      | Command                                |
-| --------------------------- | -------------------------------------- |
-| Any TypeScript or Go change | `npm run check`                        |
-| Infra change                | `npm run synth:check -w infra`         |
-| Spec change                 | `npm run gen:api` then `npm run check` |
-| Frontend only               | `npm test -w frontend`                 |
-| Backend only                | `npm run test:go`                      |
+| Change                      | Command                                         |
+| --------------------------- | ----------------------------------------------- |
+| Any TypeScript or Go change | `pnpm check` (or `make check` in the container) |
+| Infra change                | `pnpm --filter @wish-tree/infra synth:check`    |
+| Spec change                 | `pnpm gen:api` then `pnpm check`                |
+| Frontend only               | `pnpm --filter @wish-tree/frontend test`        |
+| Backend only                | `pnpm test:go`                                  |
 
-`npm run check` runs build, lint, tests, the Go race tests and the generated-types check. CI runs the same, plus the offline synth. CI has no AWS credentials.
+`pnpm check` runs build, lint, tests, the Node tooling tests, the Go race tests and the generated-types check. CI runs the same, plus the offline synth. CI has no AWS credentials.
 
 ## Ownership
 
@@ -51,20 +56,20 @@ Stay inside the area you were asked to change. Touching another owner's paths ad
 - **React:** one responsibility per component. Data through the typed API client in `frontend/src/api`. Routes are code-split and guarded by Cognito group.
 - **Accessibility:** every page has an axe test. Keep labels, focus order and 44px touch targets.
 - **Strings:** every user-visible string lives in `frontend/src/i18n/en.ts` and `hi.ts`. A missing Hindi key fails the build.
-- **Formatting:** `npm run format`. Never hand-format.
+- **Formatting:** `pnpm format`. Never hand-format.
 
 ## Adding an API route
 
 1. Add the route to `openapi/openapi.yaml`, with its `operationId`.
-2. `npm run gen:api`.
+2. `pnpm gen:api`.
 3. Add `backend/cmd/<operationId>/main.go`.
 4. Add the function to `apiFunctions` in `infra/lib/wish-tree-stack.ts`. Synth fails when the spec and the stack disagree.
 5. Grant only the actions the handler calls, on the resources it uses.
-6. Add handler tests, then run `npm run check` and `npm run synth:check -w infra`.
+6. Add handler tests, then run `pnpm check` and `pnpm --filter @wish-tree/infra synth:check`.
 
 ## Known state
 
 - The AI pipeline (`backend/src/handlers/pipeline.ts`) is a stub. Its contract is in the file header and in issue #2. Nothing else is missing for an end-to-end run.
-- Nothing has been deployed yet, so the Amplify build and the Cognito sign-in are unverified.
+- Deployment status: check `aws cloudformation describe-stacks` for the stacks `WishTree-<stage>`. Until the first deploy, the Amplify build and the Cognito sign-in are unverified.
 - `scripts/seed-demo.sh` fills a deployed stack with sample data, so the app works while the pipeline is a stub. The pipeline must skip upload ids that start with `demo-`.
 - Open issues carry a severity label from `P0-blocker` to `P3-low` and one `area:` label.
