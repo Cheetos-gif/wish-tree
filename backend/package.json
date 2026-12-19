@@ -13,6 +13,7 @@
     "@aws-sdk/client-rekognition": "^3.1192.0",
     "@aws-sdk/client-s3": "^3.1192.0",
     "@aws-sdk/client-sqs": "^3.1193.0",
+    "@aws-sdk/client-ssm": "^3.1194.0",
     "@aws-sdk/lib-dynamodb": "^3.1192.0",
     "@wish-tree/shared": "workspace:*",
     "jpeg-js": "^0.4.4",
