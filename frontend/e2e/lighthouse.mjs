@@ -139,6 +139,39 @@ function details(lhr, origin) {
 
 // TEMPORARY diagnostic: records layout shifts, LCP and font loads in a plain Playwright page with
 // Lighthouse's phone viewport, to find what moves. Removed before the PR is ready.
+function traceShifts(artifacts) {
+  const trace = artifacts?.Trace ?? artifacts?.traces?.defaultPass;
+  const events = trace?.traceEvents ?? [];
+  const nav = events.find((e) => e.name === 'navigationStart' && e.args?.data?.isLoadingMainFrame);
+  const t0 = nav?.ts ?? events[0]?.ts ?? 0;
+  const out = [];
+  for (const e of events) {
+    if (e.name === 'LayoutShift') {
+      const d = e.args?.data ?? {};
+      const nodes = (d.impacted_nodes ?? [])
+        .map((n) => `#${n.node_id} [${n.old_rect}] -> [${n.new_rect}]`)
+        .join(' ');
+      out.push(
+        `      ${Math.round((e.ts - t0) / 1000)}ms LS ${Number(d.score ?? 0).toFixed(3)} ${nodes}`,
+      );
+    } else if (e.name === 'largestContentfulPaint::Candidate') {
+      const d = e.args?.data ?? {};
+      out.push(
+        `      ${Math.round((e.ts - t0) / 1000)}ms LCP node ${d.nodeId} size ${d.size} ${d.type ?? ''}`,
+      );
+    } else if (e.name === 'ResourceSendRequest') {
+      const u = String(e.args?.data?.url ?? '');
+      out.push(
+        `      ${Math.round((e.ts - t0) / 1000)}ms req ${u.replace(/^https?:\/\/[^/]+/, '').slice(0, 70)}`,
+      );
+    }
+  }
+  console.log(
+    `    trace (${Object.keys(artifacts ?? {}).length} artifacts, ${events.length} events):`,
+  );
+  console.log(out.join('\n'));
+}
+
 async function probe(origin, route) {
   const browser = await chromium.launch({ executablePath: chromePath(), args: ['--no-sandbox'] });
   try {
@@ -227,6 +260,7 @@ try {
       if (!result) throw new Error(`Lighthouse returned nothing for ${route}`);
       if (result.lhr.runtimeError) throw new Error(`${route}: ${result.lhr.runtimeError.message}`);
       lhrs.push(result.lhr);
+      traceShifts(result.artifacts);
     }
     const lhr = medianRun(lhrs);
     const row = names.map((n) => pct(lhr.categories[n]?.score ?? null).padStart(8)).join('');

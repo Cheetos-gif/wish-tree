@@ -12,7 +12,7 @@ import App from './App';
 import { ApiProvider } from './api/ApiProvider';
 import { createApiClient } from './api/client';
 import { AuthProvider } from './auth/AuthProvider';
-import { createCognitoAuth } from './auth/cognito';
+import { createLazyCognitoAuth } from './auth/lazyCognito';
 import { unconfiguredAuth } from './auth/unconfigured';
 import { config } from './config';
 import { createQueryClient } from './lib/queryClient';
@@ -34,7 +34,7 @@ async function bootstrap() {
     auth = local;
     onUnauthorized = () => local.invalidate();
   } else {
-    auth = config.userPoolId && config.clientId ? createCognitoAuth() : unconfiguredAuth;
+    auth = config.userPoolId && config.clientId ? createLazyCognitoAuth() : unconfiguredAuth;
   }
   const api = createApiClient({
     baseUrl: config.apiUrl,
