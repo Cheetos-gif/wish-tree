@@ -1,0 +1,44 @@
+# The AI pipeline
+
+> **In short:** when NGO staff upload a letter photo, one function reads it with Amazon Bedrock, blurs faces with Amazon Rekognition, and saves a wish that waits for review. It is a helper for NGO staff, not a decision maker: staff check every wish.
+>
+> **Next:** [data and privacy](data-and-privacy.md) · [the API](api.md)
+
+[Back to the docs index](../README.md) · [Architecture overview](overview.md)
+
+Owner: @RK-NerdyBirdy. Code: `backend/src/handlers/pipeline.ts` and `backend/src/handlers/pipeline/` (Node.js, TypeScript).
+
+## What it does
+
+The function runs each time a photo lands in the private letters bucket.
+
+1. **It checks the file name.** It accepts `letters/...` and `thank-you/...` keys with a JPEG or PNG ending. It skips upload ids that start with `demo-` and any other key.
+2. **It reads the letter** (letters only). It sends the photo to a Bedrock model that can see images. The model reads Hindi (Devanagari), Hinglish, English or mixed handwriting. It returns:
+   - the wish text, rewritten for donors, with all private details removed,
+   - the child's age (0 to 18), if the letter says it,
+   - a gift idea and a rough price in rupees, if it can tell,
+   - the language, and the kinds of private detail it found (names, school, address, phone, email).
+
+   A Hindi letter keeps its wish in Hindi. Bedrock calls are tried again on throttling and server errors.
+
+3. **It blurs faces** (letters and thank-you notes). Rekognition finds faces, and the function blurs each one with a margin. It writes the copy to the redacted bucket.
+4. **It saves the wish** (letters only). It writes a new wish in `PendingReview`, with the NGO's city. The wish id comes from the upload id, so a retry never makes a second wish.
+
+Settings: `BEDROCK_MODEL_ID` and `BEDROCK_REGION` ([deploy](../operations/deploy.md)). The function has a 2-minute timeout and 512 MB of memory. Textract is not used: it is not available on the AWS Free plan, and Bedrock reads Hindi anyway ([AWS account limits](../operations/aws-account.md)).
+
+## Its limits
+
+- **It can be wrong.** The AI can misread handwriting, miss a name or guess a price badly. NGO staff compare every wish with the original letter and fix it before they publish.
+- **It does not hide writing in the photo.** It blurs faces only. A name written on the letter stays visible in the redacted photo, so staff must check the picture too ([data and privacy](data-and-privacy.md#redaction)).
+- **It does not run locally.** The offline stack has no AI step ([the offline local stack](../development/local-stack.md#the-ai-step-does-not-run-locally)).
+- **The price is a guess.** It is a rough retail estimate for India. Staff can change it.
+
+## Contracts with the API
+
+- Uploads land at `letters/{ngoId}/{uploadId}.{jpg|png}` in the private letters bucket. The pipeline creates the wish in `PendingReview` with that `ngoId`.
+- Thank-you notes go through the same private bucket: `POST /upload-url` with `purpose: thankYou` and the `wishId` returns a form for `thank-you/{ngoId}/{wishId}/{uploadId}.{ext}` and the path where the pipeline must write the redacted copy (`thank-you/{wishId}/{uploadId}.{ext}` in the redacted bucket). The NGO passes that path as `thankYouNotePath` when marking the wish `Delivered`. If the redacted copy is not there yet, the API answers `409 note_not_ready` and changes nothing; the web app then offers to mark it delivered without the note.
+- Keys whose upload id starts with `demo-` come from `scripts/seed-demo.sh`, which writes their wishes itself. The pipeline must skip them.
+- The contract lives in the code: the handler in `backend/src/handlers/pipeline.ts`, key parsing in `pipeline/keys.ts` and the types in `pipeline/types.ts`.
+- Pipeline permissions are explicit: read `letters/*`, write the redacted bucket, `PutItem` on `Wishes`, `GetItem` on `NGOs`, Rekognition, and `InvokeModel` on the one Bedrock model. If the pipeline needs more, add the exact action in the stack.
+
+**Next:** [data and privacy](data-and-privacy.md)

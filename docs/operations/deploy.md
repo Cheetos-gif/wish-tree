@@ -1,0 +1,46 @@
+# Deploy
+
+> **In short:** a merge to `main` deploys the dev stack and the web app by itself, after the `check` workflow passes. Nobody deploys by hand for a normal change. The steps below are for setting up a new stack or account.
+>
+> **Next:** [AWS account limits](aws-account.md) · [the live dev stage](live-dev-stage.md) · [security review](security.md)
+
+[Back to the docs index](../README.md)
+
+## Automatic deploys
+
+A merge to `main` runs `check` again on the merge commit. When it passes, `.github/workflows/deploy.yml` deploys the stack (`cdk deploy`) and then the web app (Amplify). GitHub signs in to AWS with OIDC roles (`wish-tree-github-infra-deploy`, `wish-tree-github-deploy`), limited to the `main` branch. The deploy settings (emails, region, Bedrock model) are in the SSM parameter `/wish-tree/dev/config`, not in the repo. Every pull request runs `check` first. To make `main` safe, a repo admin should require a pull request and these checks in the branch protection rules: `check`, `workflow lint`, `native (ubuntu-latest)`, `native (macos-latest)`, `native (windows-latest)` and `offline stack smoke test (Compose)`.
+
+The workflow can also be started by hand from the GitHub Actions tab (`workflow_dispatch`). The workflow is `.github/workflows/deploy.yml`.
+
+## Who may run AWS commands
+
+The rules for AI coding agents are golden rule 3 in [`AGENTS.md`](../../AGENTS.md). In short: run `cdk diff` and `synth:check` before every deploy, a dev deploy needs no extra approval, and a `prod` deploy, a delete or a spend change needs an explicit yes from the owner.
+
+## The first deploy of a stack
+
+One person deploys the shared dev stack by hand the first time; everyone else points their `.env` at it.
+
+1. Configure credentials: `aws configure sso` (or `aws configure`), set `AWS_PROFILE` in `.env`.
+2. Fill the infra values in `.env` (all listed in `.env.example`):
+   - `STAGE` (default `dev`): names the stack `WishTree-<stage>` and every fixed resource name, so stages can share an account.
+   - `WISH_TREE_REGION` (default `ap-south-1`; `.env.example` sets `ap-southeast-2`). The stack ignores `AWS_REGION`, so a CLI profile can't move it by accident. A project from "Sign up for AWS (new)" is locked to one region (Sydney for India), so use that region there.
+   - `SES_SENDER_EMAIL`, `BUDGET_ALERT_EMAIL`, and in the SES sandbox `SES_SANDBOX_RECIPIENTS`.
+   - `BEDROCK_MODEL_ID` and `BEDROCK_REGION` (default: the stack region). The model must accept images: the pipeline has Bedrock read the handwriting, because Textract is not available on the AWS Free plan. `.env.example` uses `amazon.nova-pro-v1:0` (in-region in Sydney). An id that starts with `in.`, `apac.`, `us.`, `eu.` or `global.` is a cross-region inference profile; the stack then allows the profile and its model in any region of that geography. Read [AWS account limits](aws-account.md) first: on an account from the new AWS experience, use a plain model id.
+   - `FRONTEND_ORIGIN`: exactly one origin (no list, no `*`). It is the only origin API CORS and the letters bucket CORS allow, so local dev and the Amplify site can't both work against one deploy.
+   - `AMPLIFY_BRANCH` (default `main`).
+3. Once per account and region: `pnpm --filter @wish-tree/infra bootstrap`.
+4. `pnpm run deploy`. Approve the IAM changes.
+5. Confirm the emails AWS sends: the SES sender verification and the Budgets subscription.
+6. Email (SES). New accounts are in the SES sandbox: mail only goes to verified addresses. Either verify each demo donor address (SES console → Identities → Create identity → Email address, then click the link) and list them in `SES_SANDBOX_RECIPIENTS` so the Lambdas may send to them, or request production access (SES console → Account dashboard → Request production access). Lambdas may send only from `SES_SENDER_EMAIL`.
+7. Bedrock: in the Bedrock console (region `BEDROCK_REGION`) → Model access, enable the model behind `BEDROCK_MODEL_ID`.
+8. Copy the stack outputs into `.env` for local dev (`ApiUrl` → `VITE_API_URL`, `UserPoolId` → `VITE_COGNITO_USER_POOL_ID`, `UserPoolClientId` → `VITE_COGNITO_CLIENT_ID`, `CdnUrl` → `VITE_CDN_URL`).
+9. Frontend hosting: the stack creates the Amplify app with the `VITE_*` variables, the security headers and the build spec (`amplify.yml` at the repo root, which installs from the root and builds `shared` and `frontend`). Connect the GitHub repo in the Amplify console, then set `FRONTEND_ORIGIN` to the Amplify URL and deploy again so CORS allows it.
+10. Demo data and NGO staff: `STAGE=dev ./scripts/seed-demo.sh seed` writes three sample NGOs and twelve sample wishes in every status (two waiting for review, two in Hindi), with drawn sample pictures (no real children or letters). An NGO staff member signs up in the app, then `STAGE=dev ./scripts/seed-demo.sh link <their email> demo-ngo-1` sets `custom:ngoId`, adds them to `ngo` and removes them from `donor`. They sign in again to get the new token, and can set the NGO's name, city and address on the profile page.
+11. Smoke test: `curl <ApiUrl>health`.
+
+## Notes
+
+- The letters bucket and its S3 access-log bucket are `RETAIN` (children's data and its audit trail); other resources are `DESTROY` so `cdk destroy` cleans up. All three tables have point-in-time recovery.
+- Lambda concurrency: the API Lambdas are bounded by the API throttling ([the API](../architecture/api.md#how-the-api-behaves)). `PIPELINE_RESERVED_CONCURRENCY` caps the pipeline, but AWS keeps at least 100 unreserved, so new accounts with a total limit of 10 can't reserve any. Leave it empty there.
+
+**Next:** [AWS account limits](aws-account.md)
