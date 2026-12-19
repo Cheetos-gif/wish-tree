@@ -266,7 +266,8 @@ export default function ReviewWish() {
           <WishImage
             src={wish.redactedImageUrl}
             alt={t('wish.letterAlt')}
-            className="max-h-72 w-full rounded-lg"
+            fit="contain"
+            className="max-h-[32rem] w-full rounded-lg"
           />
           <form id="review-form" className="space-y-4" onSubmit={onSave} noValidate>
             <TextArea
