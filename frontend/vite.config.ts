@@ -1,4 +1,4 @@
-import { defineConfig, type ProxyOptions } from 'vite';
+import { defineConfig, loadEnv, type Plugin, type ProxyOptions } from 'vite';
 import react from '@vitejs/plugin-react';
 import { serviceWorker } from './vite.sw';
 
@@ -35,6 +35,65 @@ function proxyTarget(raw: string): string {
   return u.origin;
 }
 
+/**
+ * Opens the connection to the API while the app's script downloads, so the first API call
+ * (the wish board's wishes) doesn't wait for DNS, TCP and TLS. Only for an API on another
+ * origin; the requests carry no cookies, hence `crossorigin`.
+ */
+function preconnectApi(apiUrl: string | undefined): Plugin {
+  let origin = '';
+  try {
+    const u = new URL((apiUrl ?? '').trim());
+    if (u.protocol === 'https:' || u.protocol === 'http:') origin = u.origin;
+  } catch {
+    // Not set or relative (the offline dev server's /api): nothing to open early.
+  }
+  return {
+    name: 'wish-tree-preconnect-api',
+    transformIndexHtml: () =>
+      origin
+        ? [
+            {
+              tag: 'link',
+              attrs: { rel: 'preconnect', href: origin, crossorigin: '' },
+              injectTo: 'head-prepend',
+            },
+          ]
+        : [],
+  };
+}
+
+/** The fonts every page's header and first screen are set in (Latin only). */
+const FIRST_SCREEN_FONTS = [
+  /\/inter-latin-wght-normal-[^/]+\.woff2$/,
+  /\/fraunces-latin-wght-normal-[^/]+\.woff2$/,
+];
+
+/**
+ * Starts the first-screen fonts with the page instead of after the app has rendered. Without
+ * this the header is laid out in a fallback font first, and its row wraps differently once each
+ * web font arrives, which moves the whole page.
+ */
+function preloadFonts(): Plugin {
+  return {
+    name: 'wish-tree-preload-fonts',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'post',
+      handler: (_html, ctx) =>
+        Object.keys(ctx.bundle ?? {})
+          .map((file) => `/${file}`)
+          .filter((file) => FIRST_SCREEN_FONTS.some((re) => re.test(file)))
+          .sort()
+          .map((href) => ({
+            tag: 'link',
+            attrs: { rel: 'preload', href, as: 'font', type: 'font/woff2', crossorigin: '' },
+            injectTo: 'head' as const,
+          })),
+    },
+  };
+}
+
 // Two shapes:
 // - Normal (`vite`, `vite build`): envDir is the repo root, so the root .env feeds VITE_* values
 //   for a deployed stack. __LOCAL_DEV__ is false whatever the environment says.
@@ -64,10 +123,13 @@ export default defineConfig(({ command, mode }) => {
     '/cdn': { target },
   };
 
+  const envDir = local ? '../docker/local' : '..';
+  const apiUrl = local ? '' : loadEnv(mode, envDir, 'VITE_').VITE_API_URL;
+
   return {
-    plugins: [react(), serviceWorker()],
+    plugins: [react(), serviceWorker(), preconnectApi(apiUrl), preloadFonts()],
     // Offline mode must not read the root .env (a deployed stack's settings).
-    envDir: local ? '../docker/local' : '..',
+    envDir,
     define: {
       // amazon-cognito-identity-js expects Node's `global`.
       global: 'globalThis',

@@ -2,13 +2,15 @@ import { lazy } from 'react';
 import { Route, Routes } from 'react-router-dom';
 import Layout from './components/Layout';
 import RequireGroup from './components/RequireGroup';
+import WishBoard from './pages/WishBoard';
+import WishDetail from './pages/WishDetail';
 import type { Group } from './auth/types';
 
 const SIGNED_IN_GROUPS: readonly Group[] = ['donor', 'ngo'];
 
-// Each route is its own chunk: donors on phones never download the NGO screens.
-const WishBoard = lazy(() => import('./pages/WishBoard'));
-const WishDetail = lazy(() => import('./pages/WishDetail'));
+// The wish board and a wish's page are where visitors land, so they come with the app: a
+// separate chunk would hold the first paint of the board for one more round trip. Every other
+// route is its own chunk: donors on phones never download the NGO screens.
 const ClaimConfirmation = lazy(() => import('./pages/ClaimConfirmation'));
 const MyWishes = lazy(() => import('./pages/MyWishes'));
 const StatusThankYou = lazy(() => import('./pages/StatusThankYou'));
