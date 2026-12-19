@@ -1,0 +1,89 @@
+# The offline stack in Docker Compose: an isolated end-to-end and persistence test.
+# It is the slowest check, so it runs only when the stack, the backend or the web app change.
+name: ci-local-stack
+
+on:
+  pull_request:
+  workflow_call:
+    inputs:
+      force:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('ci-local-stack-{0}', github.ref) || format('ci-local-stack-call-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.changed.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+      - id: changed
+        uses: ./.github/actions/changed
+        with:
+          force: ${{ inputs.force }}
+          patterns: |
+            docker/*
+            Dockerfile
+            compose.yaml
+            Makefile
+            .dockerignore
+            backend/*
+            frontend/*
+            shared/*
+            openapi/*
+            scripts/local*.mjs
+            scripts/process.mjs
+            scripts/demo-*
+            package.json
+            pnpm-lock.yaml
+            pnpm-workspace.yaml
+            .nvmrc
+            .github/workflows/ci-local-stack.yml
+            .github/actions/*
+
+  run:
+    name: Compose smoke test
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      AWS_CONFIG_FILE: /dev/null
+      AWS_SHARED_CREDENTIALS_FILE: /dev/null
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          chromium: 'true'
+      - name: Check Docker and Compose
+        run: make doctor
+      # Starts its own Compose project (wish-tree-smoke) on separate ports and removes only
+      # its own containers and volumes afterwards.
+      - name: Isolated end-to-end and persistence test
+        run: pnpm test:local
+
+  # The one check to require in branch protection. A skipped area counts as passed.
+  gate:
+    name: local stack
+    needs: [changes, run]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: |
+          echo "results: ${{ join(needs.*.result, ' ') }}"
+          [[ "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" == "false" ]]

@@ -1,0 +1,85 @@
+# Infrastructure: CDK unit tests, an offline synth with cdk-nag, and the local-table check.
+# It builds the Go Lambdas, so backend changes run it too. No AWS credentials are used.
+name: ci-infra
+
+on:
+  pull_request:
+  workflow_call:
+    inputs:
+      force:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('ci-infra-{0}', github.ref) || format('ci-infra-call-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Make sure the AWS SDK and CDK never pick up credentials or a profile.
+  AWS_CONFIG_FILE: /dev/null
+  AWS_SHARED_CREDENTIALS_FILE: /dev/null
+  CDK_DISABLE_VERSION_CHECK: 'true'
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.changed.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+      - id: changed
+        uses: ./.github/actions/changed
+        with:
+          force: ${{ inputs.force }}
+          patterns: |
+            infra/*
+            backend/*
+            openapi/*
+            docker/local/dynamodb.json
+            amplify.yml
+            package.json
+            pnpm-lock.yaml
+            pnpm-workspace.yaml
+            .nvmrc
+            tsconfig.base.json
+            .github/workflows/ci-infra.yml
+            .github/actions/*
+
+  run:
+    name: synth and cdk-nag
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          go: 'true'
+      - run: pnpm --filter @wish-tree/shared build
+      - run: pnpm --filter @wish-tree/infra build
+      - run: pnpm --filter @wish-tree/infra test
+      - name: CDK synth, cdk-nag and local table check (offline)
+        run: pnpm --filter @wish-tree/infra synth:check
+
+  # The one check to require in branch protection. A skipped area counts as passed.
+  gate:
+    name: infra
+    needs: [changes, run]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: |
+          echo "results: ${{ join(needs.*.result, ' ') }}"
+          [[ "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" == "false" ]]
