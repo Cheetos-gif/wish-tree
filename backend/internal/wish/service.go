@@ -93,6 +93,7 @@ type Service struct {
 	notes    Objects
 	letters  Letters
 	dropOffs DropOffQueue
+	push     Push
 	cdnURL   string
 	now      func() time.Time
 	log      *slog.Logger
@@ -219,6 +220,7 @@ func (s *Service) Claim(ctx context.Context, wishID string, donor DonorIdentity)
 	if err != nil {
 		return ClaimResult{}, fmt.Errorf("claim wish %s: %w", wishID, err)
 	}
+	s.notifyPush(ctx, PushEvent{Kind: api.PushKindWishClaimed, NGOID: w.NGOID, WishID: w.WishID})
 
 	result := ClaimResult{Wish: w}
 	profile, err := s.ensureDonor(ctx, donor)
@@ -500,6 +502,14 @@ func (s *Service) UpdateStatus(ctx context.Context, wishID, ngoID string, to Sta
 	updated, err := s.store.UpdateWish(ctx, Update{WishID: wishID, From: w.Status, To: to, OwnerNGOID: ngoID, UpdatedAt: now, Set: set})
 	if err != nil {
 		return StatusResult{}, fmt.Errorf("update status %s: %w", wishID, err)
+	}
+
+	if updated.DonorID != nil {
+		kind := api.PushKindGiftReceived
+		if to == Delivered {
+			kind = api.PushKindDelivered
+		}
+		s.notifyPush(ctx, PushEvent{Kind: kind, UserID: *updated.DonorID, WishID: wishID})
 	}
 
 	result := StatusResult{Wish: updated}

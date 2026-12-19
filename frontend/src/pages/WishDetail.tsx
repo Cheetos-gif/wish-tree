@@ -27,7 +27,14 @@ export default function WishDetail() {
   }, [confirming]);
 
   if (q.isPending) return <Loading />;
-  if (q.isError) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
+  if (q.isError)
+    return (
+      <ErrorState
+        error={q.error}
+        onRetry={() => q.refetch()}
+        back={{ to: '/', label: t('wish.backToBoard') }}
+      />
+    );
   const wish = q.data;
   const price = formatPrice(wish.giftPrice, i18n.language);
   const taken = isFailure(claim.error, 'conflict');

@@ -37,6 +37,7 @@ tags:
   - name: wishes
   - name: ngo
   - name: donor
+  - name: push
 
 paths:
   /health:
@@ -486,6 +487,101 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /push/config:
+    get:
+      operationId: getPushConfig
+      tags: [push]
+      summary: Whether push notifications are set up, and the public key (public)
+      description: |
+        `enabled` is false until the server has a VAPID key pair; hide the push settings then.
+        `publicKey` is the VAPID public key (base64url) for
+        `PushManager.subscribe({ applicationServerKey })`.
+      security: []
+      responses:
+        '200':
+          description: Push settings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PushConfigResponse'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /push/subscriptions:
+    put:
+      operationId: savePushSubscription
+      tags: [push]
+      summary: Save this device's push subscription (donor or ngo)
+      description: |
+        Creates or replaces the caller's subscription for this browser, keyed by its endpoint.
+        `kinds` picks the notifications: NGO staff may choose `letterReady` and `wishClaimed`,
+        donors `giftReceived` and `delivered`. The endpoint must belong to a known browser push
+        service. At most 10 devices per account. 409 when push is not set up on this server or
+        the account already has 10 devices.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PushSubscriptionInput'
+      responses:
+        '200':
+          description: The saved subscription
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PushSubscriptionResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /push/subscriptions/{subscriptionId}:
+    delete:
+      operationId: deletePushSubscription
+      tags: [push]
+      summary: Remove one of the caller's push subscriptions (signed in)
+      description: |
+        Call it when the user turns push off on this device or signs out. Removing an id the
+        caller doesn't have is not an error.
+      parameters:
+        - $ref: '#/components/parameters/SubscriptionId'
+      responses:
+        '204':
+          description: Removed
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /push/test:
+    post:
+      operationId: sendTestPush
+      tags: [push]
+      summary: Send a test notification to every device of the caller (donor or ngo)
+      description: |
+        Queues one test notification; it arrives within seconds on each subscribed device.
+        409 when push is not set up on this server.
+      responses:
+        '204':
+          description: Queued
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
 components:
   securitySchemes:
     cognito:
@@ -495,6 +591,13 @@ components:
       description: Cognito user pool ID token (groups `ngo` or `donor`).
 
   parameters:
+    SubscriptionId:
+      name: subscriptionId
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^[a-f0-9]{32}$'
     WishId:
       name: wishId
       in: path
@@ -1059,6 +1162,87 @@ components:
       properties:
         data:
           $ref: '#/components/schemas/StatusResult'
+
+    PushKind:
+      type: string
+      description: |
+        letterReady and wishClaimed go to NGO staff; giftReceived and delivered to the donor.
+      enum: [letterReady, wishClaimed, giftReceived, delivered]
+
+    PushLanguage:
+      type: string
+      enum: [en, hi]
+
+    PushConfig:
+      type: object
+      required: [enabled]
+      properties:
+        enabled:
+          type: boolean
+        publicKey:
+          type: string
+          description: VAPID public key, base64url. Present when enabled.
+
+    PushConfigResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/PushConfig'
+
+    PushSubscriptionKeys:
+      type: object
+      required: [p256dh, auth]
+      additionalProperties: false
+      properties:
+        p256dh:
+          type: string
+          pattern: '^[A-Za-z0-9_=-]{80,100}$'
+        auth:
+          type: string
+          pattern: '^[A-Za-z0-9_=-]{16,32}$'
+
+    PushSubscriptionInput:
+      type: object
+      required: [endpoint, keys, kinds, language]
+      additionalProperties: false
+      description: The browser's PushSubscription.toJSON(), plus what to send and in which language.
+      properties:
+        endpoint:
+          type: string
+          maxLength: 1024
+          pattern: '^https://'
+        keys:
+          $ref: '#/components/schemas/PushSubscriptionKeys'
+        kinds:
+          type: array
+          maxItems: 4
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/PushKind'
+        language:
+          $ref: '#/components/schemas/PushLanguage'
+
+    PushSubscription:
+      type: object
+      required: [subscriptionId, kinds, language]
+      properties:
+        subscriptionId:
+          type: string
+          description: Pass it to DELETE /push/subscriptions/{subscriptionId}.
+        kinds:
+          type: array
+          items:
+            $ref: '#/components/schemas/PushKind'
+        language:
+          $ref: '#/components/schemas/PushLanguage'
+
+    PushSubscriptionResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/PushSubscription'
 
     ErrorCode:
       type: string

@@ -2,6 +2,7 @@ import { BedrockRuntimeClient } from '@aws-sdk/client-bedrock-runtime';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { RekognitionClient } from '@aws-sdk/client-rekognition';
 import { S3Client } from '@aws-sdk/client-s3';
+import { SendMessageCommand, SQSClient } from '@aws-sdk/client-sqs';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import type { Callback, Context, S3Event, S3EventRecord, S3Handler } from 'aws-lambda';
 import { createBedrockExtractor } from './pipeline/bedrock';
@@ -19,6 +20,7 @@ import type {
   PipelineServices,
   RekognitionLikeClient,
   S3LikeClient,
+  SqsLikeClient,
 } from './pipeline/types';
 
 function getSanitizedErrorDetails(err: unknown): { name: string; code?: string | number } {
@@ -60,6 +62,7 @@ export function createHandler(deps?: PipelineDeps): AsyncS3Handler {
   let cachedBedrockClient: BedrockLikeClient | undefined;
   let cachedRekognitionClient: RekognitionLikeClient | undefined;
   let cachedDynamoDocClient: DynamoDocLikeClient | undefined;
+  let cachedSqsClient: SqsLikeClient | undefined;
 
   const getS3Client = (): S3LikeClient => {
     if (deps?.clients?.s3) {
@@ -103,6 +106,16 @@ export function createHandler(deps?: PipelineDeps): AsyncS3Handler {
     return cachedDynamoDocClient;
   };
 
+  const getSqsClient = (): SqsLikeClient => {
+    if (deps?.clients?.sqs) {
+      return deps.clients.sqs;
+    }
+    if (!cachedSqsClient) {
+      cachedSqsClient = new SQSClient({});
+    }
+    return cachedSqsClient;
+  };
+
   const buildServices = (config: PipelineConfig, logger: Logger): PipelineServices => {
     const overrides = deps?.services;
     let storageInstance: StorageService | undefined;
@@ -144,6 +157,18 @@ export function createHandler(deps?: PipelineDeps): AsyncS3Handler {
       getNgo: overrides?.getNgo ?? ((ngoId) => getStorage().getNgo(ngoId)),
       putWishIfAbsent:
         overrides?.putWishIfAbsent ?? ((input) => getStorage().putWishIfAbsent(input)),
+      // The event shape is wish.PushEvent in backend/internal/wish/push.go (ids only).
+      notifyLetterReady:
+        overrides?.notifyLetterReady ??
+        (async ({ ngoId, wishId }) => {
+          if (!config.pushQueueUrl) return;
+          await getSqsClient().send(
+            new SendMessageCommand({
+              QueueUrl: config.pushQueueUrl,
+              MessageBody: JSON.stringify({ kind: 'letterReady', ngoId, wishId }),
+            }),
+          );
+        }),
     };
   };
 
@@ -219,6 +244,17 @@ export function createHandler(deps?: PipelineDeps): AsyncS3Handler {
         extracted,
         nowIso,
       });
+
+      if (result.created) {
+        await services
+          .notifyLetterReady({ ngoId: parsed.ngoId, wishId: result.wishId })
+          .catch((err: unknown) => {
+            logger.warn('Could not queue the letter-ready notification', {
+              wishId: result.wishId,
+              errorName: getSanitizedErrorDetails(err).name,
+            });
+          });
+      }
 
       logger.info('Processed wish letter', {
         wishId: result.wishId,

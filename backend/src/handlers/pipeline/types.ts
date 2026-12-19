@@ -1,3 +1,4 @@
+import type { SendMessageCommand } from '@aws-sdk/client-sqs';
 import type { ConverseCommand, ConverseCommandOutput } from '@aws-sdk/client-bedrock-runtime';
 import type { DetectFacesCommand, DetectFacesCommandOutput } from '@aws-sdk/client-rekognition';
 import type {
@@ -102,6 +103,8 @@ export interface PipelineConfig {
   bedrockRegion: string;
   /** Lambda runtime region (AWS_REGION), if set. */
   awsRegion?: string;
+  /** Push notification queue (PUSH_QUEUE_URL), set only when push is on (VAPID_PUBLIC_KEY). */
+  pushQueueUrl?: string;
 }
 
 export type LogLevel = 'info' | 'warn' | 'error';
@@ -175,6 +178,8 @@ export interface PipelineServices {
   putRedactedObject: (input: PutRedactedImageInput) => Promise<void>;
   getNgo: (ngoId: string) => Promise<NGO | null>;
   putWishIfAbsent: (input: CreateWishInput) => Promise<CreateWishResult>;
+  /** Tells the NGO's staff a new letter is ready to review (Web Push, best effort). */
+  notifyLetterReady: (input: { ngoId: string; wishId: string }) => Promise<void>;
 }
 
 export interface PipelineDeps {
@@ -187,5 +192,10 @@ export interface PipelineDeps {
     bedrock?: BedrockLikeClient;
     rekognition?: RekognitionLikeClient;
     dynamodbDoc?: DynamoDocLikeClient;
+    sqs?: SqsLikeClient;
   };
+}
+
+export interface SqsLikeClient {
+  send: (command: SendMessageCommand) => Promise<unknown>;
 }

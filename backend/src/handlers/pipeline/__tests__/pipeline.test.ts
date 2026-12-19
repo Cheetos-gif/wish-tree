@@ -694,4 +694,58 @@ describe('pipeline handler integration', () => {
     assert.equal(ddb.wishes.has('corrupt-letter'), false);
     assert.ok(capture.errorLines.length >= 1);
   });
+
+  it('queues one letter-ready push event for a new wish, never for a repeat, and survives a queue failure', async () => {
+    const uploadId = '550e8400-e29b-41d4-a716-446655440099';
+    const key = `letters/ngo-hope/${uploadId}.jpg`;
+    const letterJpeg = encodeJpeg(10, 10, createRgbaBuffer(10, 10, [240, 240, 240, 255]));
+    const sent: unknown[] = [];
+    let fail = false;
+    const sqs = {
+      send: async (command: { input: unknown }) => {
+        if (fail) throw Object.assign(new Error('queue down'), { name: 'QueueDoesNotExist' });
+        sent.push(command.input);
+        return {};
+      },
+    };
+    const ddb = createMockDynamoDocClient({
+      ngos: { 'ngo-hope': makeTestNgo({ ngoId: 'ngo-hope', city: 'Pune' }) },
+    });
+    const capture = createCaptureSink();
+    const makeRun = (pushQueueUrl?: string) =>
+      createHandler({
+        config: makeTestConfig(pushQueueUrl ? { pushQueueUrl } : {}),
+        logger: createLogger(capture.sink),
+        clients: {
+          s3: createMockS3Client({ objects: { [`wish-tree-letters/${key}`]: letterJpeg } }).client,
+          rekognition: createMockRekognitionClient([]).client,
+          dynamodbDoc: ddb.client,
+          sqs,
+        },
+        services: { extractWish: async () => Promise.reject(new Error('skip AI')) },
+      });
+
+    await makeRun()(makeS3Event([{ key }]), makeLambdaContext(), () => {});
+    assert.equal(sent.length, 0, 'push off: nothing queued');
+    ddb.wishes.clear();
+
+    const run = makeRun('https://sqs.example.com/push');
+    await run(makeS3Event([{ key }]), makeLambdaContext(), () => {});
+    assert.deepEqual(sent, [
+      {
+        QueueUrl: 'https://sqs.example.com/push',
+        MessageBody: JSON.stringify({ kind: 'letterReady', ngoId: 'ngo-hope', wishId: uploadId }),
+      },
+    ]);
+
+    await run(makeS3Event([{ key }]), makeLambdaContext(), () => {});
+    assert.equal(sent.length, 1, 'a repeat event does not notify again');
+
+    ddb.wishes.clear();
+    fail = true;
+    await run(makeS3Event([{ key }]), makeLambdaContext(), () => {});
+    assert.ok(ddb.wishes.get(uploadId), 'the wish is saved even when the queue fails');
+    assert.ok(capture.allLines.join('\n').includes('letter-ready notification'));
+    assert.equal(capture.errorLines.length, 0);
+  });
 });
