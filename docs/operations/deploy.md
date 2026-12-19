@@ -49,6 +49,25 @@ One person deploys the shared dev stack by hand the first time; everyone else po
 10. Demo data and NGO staff: `STAGE=dev ./scripts/seed-demo.sh seed` writes three sample NGOs and twelve sample wishes in every status (two waiting for review, two in Hindi), with drawn sample pictures (no real children or letters). An NGO staff member signs up in the app, then `STAGE=dev ./scripts/seed-demo.sh link <their email> demo-ngo-1` sets `custom:ngoId`, adds them to `ngo` and removes them from `donor`. They sign in again to get the new token, and can set the NGO's name, city and address on the profile page.
 11. Smoke test: `curl <ApiUrl>health`.
 
+## Check the IAM policies
+
+Run IAM Access Analyzer on the deployed stack after any IAM change and before a `prod` deploy. It only reads, but it needs AWS credentials, so CI can't run it. It checks every inline role policy of the stack and prints only `ERROR` and `SECURITY_WARNING` findings, so no output means no findings.
+
+```bash
+stack=WishTree-dev region=ap-southeast-2
+for role in $(aws cloudformation list-stack-resources --region "$region" --stack-name "$stack" \
+    --query "StackResourceSummaries[?ResourceType=='AWS::IAM::Role'].PhysicalResourceId" --output text); do
+  for policy in $(aws iam list-role-policies --role-name "$role" --query PolicyNames --output text); do
+    aws iam get-role-policy --role-name "$role" --policy-name "$policy" --query PolicyDocument >policy.json
+    aws accessanalyzer validate-policy --region "$region" --policy-type IDENTITY_POLICY \
+      --policy-document file://policy.json \
+      --query "findings[?findingType=='ERROR' || findingType=='SECURITY_WARNING'].[findingType,issueCode]" \
+      --output text | sed "s|^|$role/$policy: |"
+  done
+done
+rm -f policy.json
+```
+
 ## Notes
 
 - The letters bucket and its S3 access-log bucket are `RETAIN` (children's data and its audit trail); other resources are `DESTROY` so `cdk destroy` cleans up. All three tables have point-in-time recovery.

@@ -584,7 +584,12 @@ export class WishTreeStack extends Stack {
       ['s3:GetObject'],
       [lettersBucket.arnForObjects('letters/*'), lettersBucket.arnForObjects('thank-you/*')],
     );
-    allow(pipelineFn, ['s3:PutObject'], [redactedBucket.arnForObjects('*')]);
+    // Only the two prefixes the pipeline writes (backend/src/handlers/pipeline/keys.ts).
+    allow(
+      pipelineFn,
+      ['s3:PutObject'],
+      [redactedBucket.arnForObjects('wishes/*'), redactedBucket.arnForObjects('thank-you/*')],
+    );
     allow(pipelineFn, ['dynamodb:PutItem'], [wishesTable.tableArn]);
     allow(pipelineFn, ['dynamodb:GetItem'], [ngosTable.tableArn]);
     pipelineFn.addToRolePolicy(
@@ -944,8 +949,13 @@ function acceptNagFindings(
   );
   ack(
     c.pipelineFn,
-    'AwsSolutions-IAM5[Resource::<RedactedBucket083B01E6.Arn>/*]',
-    'Writes redacted images; the key layout belongs to the pipeline, which is not written yet.',
+    'AwsSolutions-IAM5[Resource::<RedactedBucket083B01E6.Arn>/wishes/*]',
+    'Writes redacted letters at wishes/{ngoId}/{uploadId}; upload ids are random, so keys are not known in advance.',
+  );
+  ack(
+    c.pipelineFn,
+    'AwsSolutions-IAM5[Resource::<RedactedBucket083B01E6.Arn>/thank-you/*]',
+    'Writes redacted thank-you notes at thank-you/{wishId}/{uploadId}; upload ids are random.',
   );
   ack(
     c.pipelineFn,
