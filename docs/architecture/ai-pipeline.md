@@ -61,7 +61,7 @@ Settings: `BEDROCK_MODEL_ID` and `BEDROCK_REGION` ([deploy](../operations/deploy
 ## When something fails
 
 - **The AI cannot read the letter.** After the Bedrock retries above, the function still blurs the faces and saves the wish in `PendingReview`, with an empty wish text. The review page shows a notice ("The computer could not read this letter..."), and NGO staff read the original and type the wish. The API refuses to publish a wish with no text. The log records only the error name and code, never the message.
-- **Any other step fails** (reading the file, blurring faces, saving). Lambda runs the event again twice. After that the event goes to the `PipelineDlq` queue, which keeps it for 14 days, and the CloudWatch alarm `PipelineDlqAlarm` goes off at the first message. The alarm sends no email or chat message yet, so look at it in the CloudWatch console. That letter has no wish, so NGO staff see nothing for it.
+- **Any other step fails** (reading the file, blurring faces, saving). Lambda runs the event again twice. After that the event goes to the `PipelineDlq` queue, which keeps it for 14 days, and the CloudWatch alarm `PipelineDlqAlarm` goes off at the first message. The alarm publishes to the SNS topic `PipelineAlertTopic`, which emails `BUDGET_ALERT_EMAIL`; the recipient must confirm the subscription once, or no email arrives. That letter has no wish. The upload page tells NGO staff to upload it again, or tell the Wish Tree team, if it has not appeared after 10 minutes.
 
 ## Contracts with the API
 

@@ -41,7 +41,7 @@ One person deploys the shared dev stack by hand the first time; everyone else po
    - `AMPLIFY_BRANCH` (default `main`).
 3. Once per account and region: `pnpm --filter @wish-tree/infra bootstrap`.
 4. `pnpm run deploy`. Approve the IAM changes.
-5. Confirm the emails AWS sends: the SES sender verification and the Budgets subscription.
+5. Confirm the emails AWS sends: the SES sender verification, the Budgets subscription, and the "AWS Notification - Subscription Confirmation" for the pipeline alert topic (sent to `BUDGET_ALERT_EMAIL`). Until that confirmation link is clicked, no pipeline alert is sent.
 6. Email (SES). New accounts are in the SES sandbox: mail only goes to verified addresses. Either verify each demo donor address (SES console → Identities → Create identity → Email address, then click the link) and list them in `SES_SANDBOX_RECIPIENTS` so the Lambdas may send to them, or request production access (SES console → Account dashboard → Request production access). Lambdas may send only from `SES_SENDER_EMAIL`.
 7. Bedrock: in the Bedrock console (region `BEDROCK_REGION`) → Model access, enable the model behind `BEDROCK_MODEL_ID`.
 8. Copy the stack outputs into `.env` for local dev (`ApiUrl` → `VITE_API_URL`, `UserPoolId` → `VITE_COGNITO_USER_POOL_ID`, `UserPoolClientId` → `VITE_COGNITO_CLIENT_ID`, `CdnUrl` → `VITE_CDN_URL`).
