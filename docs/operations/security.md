@@ -37,6 +37,22 @@ This is a limit of the account, not a choice: a "Sign up for AWS (new)" project 
 
 In general: letters are processed in `WISH_TREE_REGION`, and Bedrock runs in `BEDROCK_REGION` (default: the same region), or anywhere in a cross-region profile's geography.
 
+## Sign-in tokens
+
+**Where they live.** In the browser's `sessionStorage`: never `localStorage`, never a cookie. They are gone when the tab closes, and live in memory for the page if storage is blocked. A script running on the page can read `sessionStorage`, so one cross-site scripting bug would expose a session. The defence is to keep such a bug out (a strict Content Security Policy with `script-src 'self'` and no inline script, no `dangerouslySetInnerHTML`) and to limit what a stolen token is worth:
+
+| Token         | Lifetime   | Cognito default | Used for                                   |
+| ------------- | ---------- | --------------- | ------------------------------------------ |
+| ID token      | 15 minutes | 1 hour          | Sent to the API on every call              |
+| Access token  | 15 minutes | 1 hour          | Not used by the app                        |
+| Refresh token | 1 day      | 30 days         | Gets new ID tokens while the tab is in use |
+
+These are set on the user pool client (`accessTokenValidity`, `idTokenValidity`, `refreshTokenValidity` in `infra/lib/wish-tree-stack.ts`). The app refreshes the ID token by itself, so people notice nothing until the refresh token's day is up and they sign in again.
+
+**Signing out** revokes the refresh token at Cognito (token revocation is enabled on the client), so a copy of it stops working at once, and then clears the storage. If Cognito does not answer within 3 seconds, the app signs out on this device anyway. ID and access tokens that were already issued cannot be revoked and stay valid until they expire, at most 15 minutes.
+
+**Not done:** keeping tokens in `httpOnly`, `Secure`, `SameSite` cookies. That needs a small backend for the frontend to hold them, which is more to build, run and pay for than this app warrants today. Revisit it if the app ever handles more than children's wishes, or if an XSS finding makes the stored tokens a real risk (issue #17).
+
 ## Where the other security rules are
 
 - Privacy of responses, uploads, originals and logs: [data and privacy](../architecture/data-and-privacy.md).

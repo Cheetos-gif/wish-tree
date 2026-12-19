@@ -162,6 +162,15 @@ export class WishTreeStack extends Stack {
       // SRP only: the password never leaves the browser. No custom or plain-password flows.
       authFlows: { userSrp: true },
       preventUserExistenceErrors: true,
+      // The app keeps the tokens in sessionStorage, where a script on the page can read them
+      // (docs/operations/security.md). Short lifetimes limit what a stolen copy is worth: the
+      // ID and access tokens (Cognito's default is an hour) stop working after 15 minutes, and the
+      // refresh token (default 30 days) after a day. The app refreshes by itself while the tab is
+      // in use. Sign-out revokes the refresh token, which needs revocation enabled here.
+      accessTokenValidity: Duration.minutes(15),
+      idTokenValidity: Duration.minutes(15),
+      refreshTokenValidity: Duration.days(1),
+      enableTokenRevocation: true,
       readAttributes: new cognito.ClientAttributes()
         .withStandardAttributes({ email: true, emailVerified: true, fullname: true })
         .withCustomAttributes('ngoId'),
