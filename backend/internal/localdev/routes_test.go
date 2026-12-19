@@ -199,6 +199,18 @@ func TestGatewayErrors(t *testing.T) {
 	}
 }
 
+// Every path parameter reaches validation and the handler, not only wishId.
+func TestPathParametersOtherThanWishID(t *testing.T) {
+	h := newHarness(t)
+	donor := h.token("donor@local.test")
+	if res := h.do("DELETE", "/push/subscriptions/"+strings.Repeat("a", 32), donor, ""); res.status != 204 {
+		t.Errorf("delete subscription: %d %s", res.status, res.body)
+	}
+	if res := h.do("DELETE", "/push/subscriptions/not-hex", donor, ""); res.status != 400 {
+		t.Errorf("bad subscription id: %d %s", res.status, res.body)
+	}
+}
+
 func TestExpiredAndRevokedTokens(t *testing.T) {
 	h := newHarness(t)
 	tok := h.token("donor@local.test")
