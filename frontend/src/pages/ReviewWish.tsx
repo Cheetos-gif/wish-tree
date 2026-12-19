@@ -4,7 +4,13 @@ import type { NgoWish, RejectReason, ReviewWishRequest } from '@wish-tree/shared
 import { useTranslation } from 'react-i18next';
 import { Link, useParams } from 'react-router-dom';
 import { errorKey, fieldErrors } from '../api/errors';
-import { useApproveWish, useNgoWish, useRejectWish, useReviewWish } from '../api/hooks';
+import {
+  useApproveWish,
+  useNgoWish,
+  useNgoWishes,
+  useRejectWish,
+  useReviewWish,
+} from '../api/hooks';
 import { TextArea, TextField } from '../components/Field';
 import PageTitle from '../components/PageTitle';
 import { ErrorState, Loading, Notice } from '../components/States';
@@ -65,6 +71,41 @@ function validate(f: Form, t: (k: 'common.required' | 'errors.validation') => st
 }
 
 /**
+ * After a letter is published or turned down: opens the next letter waiting for review. The
+ * letter just handled may still be in the cached list, so it is never offered. While the list
+ * loads the button is off, and if it cannot be loaded the way back to the list is offered.
+ */
+function NextLetter({ currentId }: { currentId: string }) {
+  const { t } = useTranslation();
+  const q = useNgoWishes('PendingReview');
+  const listPath = '/ngo/wishes?status=PendingReview';
+  const next = q.data?.pages.flatMap((p) => p.data).find((w) => w.wishId !== currentId);
+
+  if (q.isPending || q.isFetching) {
+    return (
+      <button type="button" className="btn-primary" disabled>
+        {t('review.next')}
+      </button>
+    );
+  }
+  if (next) {
+    return (
+      <Link to={`/ngo/wishes/${next.wishId}/review`} className="btn-primary">
+        {t('review.next')}
+      </Link>
+    );
+  }
+  return (
+    <>
+      {q.isSuccess && <p className="w-full text-ink-soft">{t('review.noMore')}</p>}
+      <Link to={listPath} className="btn-primary">
+        {t('review.backToList')}
+      </Link>
+    </>
+  );
+}
+
+/**
  * NGO staff compare the original letter with the AI's redacted card, fix the fields, then
  * publish or turn the letter down. Route: /ngo/wishes/:wishId/review
  */
@@ -120,9 +161,7 @@ export default function ReviewWish() {
         <PageTitle title={title}>{title}</PageTitle>
         <Notice>{approve.isSuccess ? t('review.published') : t('review.rejected')}</Notice>
         <div className="flex flex-wrap gap-3">
-          <Link to="/ngo/wishes?status=PendingReview" className="btn-primary">
-            {t('review.next')}
-          </Link>
+          <NextLetter currentId={wish.wishId} />
           <Link to="/ngo" className="btn-secondary">
             {t('nav.dashboard')}
           </Link>
