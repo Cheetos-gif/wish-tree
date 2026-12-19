@@ -88,7 +88,7 @@ Everything is one CDK stack per stage, `WishTree-<stage>` (`infra/lib/wish-tree-
 | `amplify.yml`                                            | Amplify Hosting build for the monorepo                                                                         |
 | `Dockerfile`, `compose.yaml`, `Makefile`, `docker/local` | The offline development stack ([the offline local stack](../development/local-stack.md))                       |
 | `eslint.config.mjs`, `.prettierrc`, `tsconfig.base.json` | shared tooling config                                                                                          |
-| `.github/`                                               | `CODEOWNERS` (who reviews what), the `check.yml` workflow and the `deploy.yml` workflow                        |
+| `.github/`                                               | `CODEOWNERS` (who reviews what), the `ci-*.yml` check workflows, `deploy.yml`, and shared steps in `actions/`  |
 | `docs/`                                                  | This documentation and its SVG art (`docs/assets/`)                                                            |
 | `AGENTS.md`                                              | Rules for AI coding agents: golden rules, checks, conventions                                                  |
 

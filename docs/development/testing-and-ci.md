@@ -1,6 +1,6 @@
 # Testing and CI
 
-> **In short:** run `pnpm check` (or `make check` in Docker) before you open a pull request. CI runs the same checks on Linux, macOS and Windows, plus an end-to-end test of the offline stack. A merge to `main` deploys only after `check` passes.
+> **In short:** run `pnpm check` (or `make check` in Docker) before you open a pull request. CI splits the checks by area and runs only the ones that your change touches. A merge to `main` deploys each changed part after its checks pass again.
 >
 > **Next:** [conventions](conventions.md) · [deploy](../operations/deploy.md)
 
@@ -44,13 +44,21 @@ Which check to run for which change:
 
 ## CI workflows
 
-CI (`.github/workflows/check.yml`) runs on every pull request with Node from `.nvmrc` and Go 1.26.4, and has no AWS credentials. On Linux it runs `pnpm check` (Go tests with `-race`) and `synth:check`. On Linux, macOS and Windows it runs the tooling tests, the TypeScript build, the generated-type check and `go test ./...`. A separate Linux job runs `pnpm test:local` against an isolated Compose project.
+CI runs on every pull request, with Node from `.nvmrc` and Go 1.26.4, and has no AWS credentials. It is split into one workflow per area (`.github/workflows/ci-*.yml`). Each workflow first asks which files the pull request changed (`.github/actions/changed`). It runs its jobs only when its own files changed, so a docs-only pull request runs little more than lint. When it cannot tell, it runs everything. Each workflow ends with a short **gate** job that always reports a result, so branch protection can require the gate names.
 
-| Workflow                | When it runs                                           | What it does                                                                                                                                                                     |
-| ----------------------- | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `check` (`check.yml`)   | Every pull request and every push to `main`            | Jobs: `check` (build, lint, tests, Go race tests, offline synth), `workflow lint` (actionlint), `native` on Ubuntu, macOS and Windows, and `offline stack smoke test (Compose)`. |
-| `deploy` (`deploy.yml`) | After `check` passes on `main`, or by hand from GitHub | Deploys the dev stack, then the web app. [Deploy](../operations/deploy.md) has the detail.                                                                                       |
+| Workflow                | Gate            | Runs when these change                                                              | What it does                                                                                                      |
+| ----------------------- | --------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `ci-lint`               | `lint`          | Always                                                                              | `pnpm lint`: ESLint and Prettier for the whole repo.                                                              |
+| `ci-backend`            | `backend`       | `backend/`, `openapi/`, `shared/`, the Go and API scripts, root tooling             | Go format, vet, lint and race tests (`pnpm test:go`), the generated-types check, the AI pipeline build and tests. |
+| `ci-frontend`           | `frontend`      | `frontend/`, `shared/`, `openapi/`, the bundle script, root tooling                 | Web app build, bundle check (`pnpm check:bundle`), unit and browser tests.                                        |
+| `ci-infra`              | `infra`         | `infra/`, `backend/`, `openapi/`, `amplify.yml`, the local table file, root tooling | CDK unit tests, offline synth with cdk-nag (`synth:check`).                                                       |
+| `ci-tooling`            | `tooling`       | `scripts/`, Go code, `shared/`, `openapi/`, root tooling                            | On Linux, macOS and Windows: tooling tests, TypeScript build, generated-types check, `go test`.                   |
+| `ci-local-stack`        | `local stack`   | The Docker files, `backend/`, `frontend/`, `shared/`, `openapi/`, the local scripts | `make doctor`, then `pnpm test:local` against an isolated Compose project.                                        |
+| `ci-workflows`          | `workflow lint` | `.github/`                                                                          | actionlint on the workflows and local actions.                                                                    |
+| `deploy` (`deploy.yml`) | none            | Every push to `main`, or by hand from GitHub                                        | Runs the checks for the changed parts again, then deploys them. [Deploy](../operations/deploy.md) has the detail. |
 
-CI has no AWS credentials for `check`. Branch protection needs a repo admin. Until it is on, never push to `main` directly.
+"Root tooling" means `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `.nvmrc` and `tsconfig.base.json`. The exact file lists are in each workflow. A change to `.github/actions/` runs every workflow.
+
+Branch protection needs a repo admin. Until it is on, never push to `main` directly.
 
 **Next:** [conventions](conventions.md)

@@ -1,6 +1,6 @@
 # Deploy
 
-> **In short:** a merge to `main` deploys the dev stack and the web app by itself, after the `check` workflow passes. Nobody deploys by hand for a normal change. The steps below are for setting up a new stack or account.
+> **In short:** a merge to `main` deploys the changed parts of the dev stage by itself, after their checks pass again. Nobody deploys by hand for a normal change. The steps below are for setting up a new stack or account.
 >
 > **Next:** [AWS account limits](aws-account.md) · [the live dev stage](live-dev-stage.md) · [security review](security.md)
 
@@ -8,9 +8,20 @@
 
 ## Automatic deploys
 
-A merge to `main` runs `check` again on the merge commit. When it passes, `.github/workflows/deploy.yml` deploys the stack (`cdk deploy`) and then the web app (Amplify). GitHub signs in to AWS with OIDC roles (`wish-tree-github-infra-deploy`, `wish-tree-github-deploy`), limited to the `main` branch. The deploy settings (emails, region, Bedrock model) are in the SSM parameter `/wish-tree/dev/config`, not in the repo. Every pull request runs `check` first. To make `main` safe, a repo admin should require a pull request and these checks in the branch protection rules: `check`, `workflow lint`, `native (ubuntu-latest)`, `native (macos-latest)`, `native (windows-latest)` and `offline stack smoke test (Compose)`.
+Every push to `main` (a merged pull request) starts `.github/workflows/deploy.yml`. Each part deploys only when its own files changed:
 
-The workflow can also be started by hand from the GitHub Actions tab (`workflow_dispatch`). The workflow is `.github/workflows/deploy.yml`.
+| Part                                                       | Deploys when these change                                                                           | Checks it runs again first |
+| ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | -------------------------- |
+| The stack (API, Lambdas, tables, buckets, queues, Cognito) | `infra/`, `backend/`, `openapi/`, `amplify.yml`, the root package and workspace files, `deploy.yml` | `ci-backend`, `ci-infra`   |
+| The web app (Amplify)                                      | `frontend/`, `shared/`, `infra/`, `openapi/`, the root package files, `deploy.yml`                  | `ci-frontend`              |
+
+The pull request already ran the full checks. The deploy runs the fast checks again on the merge commit to catch a bad merge. The stack deploys with `cdk deploy`, then the web app deploys on Amplify. A docs-only change deploys nothing.
+
+GitHub signs in to AWS with OIDC roles (`wish-tree-github-infra-deploy`, `wish-tree-github-deploy`), limited to the `main` branch, so no AWS keys are stored in GitHub. The deploy settings (emails, region, Bedrock model) are in the SSM parameter `/wish-tree/dev/config`, not in the repo.
+
+To redeploy everything, for example after a failed deploy, start the workflow by hand from the GitHub Actions tab (`workflow_dispatch`). An automatic run looks only at the files of the last push.
+
+To make `main` safe, a repo admin should require a pull request and these checks in the branch protection rules: `lint`, `workflow lint`, `frontend`, `backend`, `infra`, `tooling` and `local stack`. [Testing and CI](../development/testing-and-ci.md#ci-workflows) explains each one.
 
 ## Who may run AWS commands
 

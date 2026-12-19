@@ -14,7 +14,7 @@ Wish Tree is a pnpm workspace monorepo on AWS: `shared`, `frontend`, `backend` (
    - A prod deploy, a delete (`cdk destroy`, bucket or table removal, DNS record removal), and any spend-limit or plan change need an explicit yes from the owner in the current session.
    - Never print or commit credentials. Never create access keys. Sign in with `aws login`.
    - Stay inside the project account and region. Never run a command against another account.
-   - Merging to `main` deploys the dev stack and the web app by itself (`.github/workflows/deploy.yml`), after the `check` workflow passes on that commit. Do not deploy by hand for a normal change. Open a pull request. See [deploy](docs/operations/deploy.md).
+   - Merging to `main` deploys the dev stack and the web app by itself (`.github/workflows/deploy.yml`), after the checks for the changed parts pass on that commit. Do not deploy by hand for a normal change. Open a pull request. See [deploy](docs/operations/deploy.md).
 4. **Never commit a secret.** `.env` is ignored. Use `.env.example` for new settings.
 5. **Never force-push a shared branch.**
 
@@ -31,7 +31,7 @@ Run these after your last edit. Do not run them between edits.
 | Backend only                | `pnpm test:go`                                  |
 | Docs only                   | `pnpm exec prettier --check .`                  |
 
-`pnpm check` runs build, lint, tests, the Node tooling tests, the Go race tests and the generated-types check. CI runs the same, plus the offline synth. CI has no AWS credentials. [Testing and CI](docs/development/testing-and-ci.md).
+`pnpm check` runs build, lint, tests, the Node tooling tests, the Go race tests and the generated-types check. CI runs the same, plus the offline synth, split into `ci-*.yml` workflows that run only for the areas a pull request changes. CI has no AWS credentials. [Testing and CI](docs/development/testing-and-ci.md).
 
 ## Ownership
 
