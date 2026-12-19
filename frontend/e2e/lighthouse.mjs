@@ -22,10 +22,12 @@ import { chromium } from 'playwright';
 import { buildApp, serveApp, startApi } from './app.mjs';
 
 // Scores from 0 to 1. Raise them when the app gets better; never lower one to make a change pass.
-// Performance is where the app stood when this check was added (December 2026: the wish board
-// scored 58 on CI, from layout shift and script time), with room for a busy runner.
+// Performance: 0.5 when this check was added (the wish board scored 58 to 84 on CI, from layout
+// shift and script time). Raised to 0.85 in December 2026 once those were fixed and the median
+// of three runs scored 100 (board), 92 (a wish) and 98 (sign-in) on CI, with room for a busy
+// runner.
 const THRESHOLDS = {
-  performance: 0.5,
+  performance: 0.85,
   accessibility: 1,
   'best-practices': 0.95,
   seo: 0.9,
@@ -137,105 +139,6 @@ function details(lhr, origin) {
   return lines;
 }
 
-// TEMPORARY diagnostic: records layout shifts, LCP and font loads in a plain Playwright page with
-// Lighthouse's phone viewport, to find what moves. Removed before the PR is ready.
-function traceShifts(artifacts) {
-  const trace = artifacts?.Trace ?? artifacts?.traces?.defaultPass;
-  const events = trace?.traceEvents ?? [];
-  const nav = events.find((e) => e.name === 'navigationStart' && e.args?.data?.isLoadingMainFrame);
-  const t0 = nav?.ts ?? events[0]?.ts ?? 0;
-  const out = [];
-  for (const e of events) {
-    if (e.name === 'LayoutShift') {
-      const d = e.args?.data ?? {};
-      const nodes = (d.impacted_nodes ?? [])
-        .map((n) => `#${n.node_id} [${n.old_rect}] -> [${n.new_rect}]`)
-        .join(' ');
-      out.push(
-        `      ${Math.round((e.ts - t0) / 1000)}ms LS ${Number(d.score ?? 0).toFixed(3)} ${nodes}`,
-      );
-    } else if (e.name === 'largestContentfulPaint::Candidate') {
-      const d = e.args?.data ?? {};
-      out.push(
-        `      ${Math.round((e.ts - t0) / 1000)}ms LCP node ${d.nodeId} size ${d.size} ${d.type ?? ''}`,
-      );
-    } else if (e.name === 'ResourceSendRequest') {
-      const u = String(e.args?.data?.url ?? '');
-      out.push(
-        `      ${Math.round((e.ts - t0) / 1000)}ms req ${u.replace(/^https?:\/\/[^/]+/, '').slice(0, 70)}`,
-      );
-    }
-  }
-  console.log(
-    `    trace (${Object.keys(artifacts ?? {}).length} artifacts, ${events.length} events):`,
-  );
-  console.log(out.join('\n'));
-}
-
-async function probe(origin, route) {
-  const browser = await chromium.launch({ executablePath: chromePath(), args: ['--no-sandbox'] });
-  try {
-    const context = await browser.newContext({
-      viewport: { width: 412, height: 823 },
-      deviceScaleFactor: 1.75,
-      isMobile: true,
-      hasTouch: true,
-    });
-    await context.addInitScript(() => {
-      const log = [];
-      window.__probe = log;
-      const desc = (n) => {
-        if (!n || !n.nodeName) return String(n);
-        const el = n.nodeType === 1 ? n : n.parentElement;
-        if (!el) return n.nodeName;
-        const cls = (el.getAttribute('class') || '').split(/\s+/).slice(0, 3).join('.');
-        return `${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''}${cls ? '.' + cls : ''} "${(el.textContent || '').trim().slice(0, 40)}"`;
-      };
-      const r = (x) =>
-        `${Math.round(x.x)},${Math.round(x.y)} ${Math.round(x.width)}x${Math.round(x.height)}`;
-      new PerformanceObserver((list) => {
-        for (const e of list.getEntries()) {
-          log.push(
-            `${Math.round(e.startTime)}ms shift ${e.value.toFixed(3)} ` +
-              (e.sources || [])
-                .map((s) => `[${desc(s.node)} ${r(s.previousRect)} -> ${r(s.currentRect)}]`)
-                .join(' '),
-          );
-        }
-      }).observe({ type: 'layout-shift', buffered: true });
-      new PerformanceObserver((list) => {
-        for (const e of list.getEntries()) {
-          log.push(`${Math.round(e.startTime)}ms lcp ${e.size} ${desc(e.element)}`);
-        }
-      }).observe({ type: 'largest-contentful-paint', buffered: true });
-      document.fonts.addEventListener('loadingdone', (ev) => {
-        log.push(
-          `${Math.round(performance.now())}ms fonts ${ev.fontfaces.map((f) => f.family + ' ' + f.weight).join(', ')}`,
-        );
-      });
-    });
-    const page = await context.newPage();
-    await page.goto(`${origin}${route}`);
-    await page.waitForTimeout(4000);
-    const log = await page.evaluate(() => window.__probe);
-    const h = await page.evaluate(() => {
-      const hd = document.querySelector('header');
-      const parts = [...document.querySelectorAll('header button, header a')]
-        .map(
-          (el) =>
-            `${(el.textContent || '').trim().slice(0, 12)}@${Math.round(el.getBoundingClientRect().x)},${Math.round(el.getBoundingClientRect().y)} w${el.getBoundingClientRect().width.toFixed(1)}`,
-        )
-        .join(' | ');
-      console.log(parts);
-      return `${parts} || header ${hd?.getBoundingClientRect().height} main top ${document.querySelector('main')?.getBoundingClientRect().top}`;
-    });
-    console.log(`  probe ${route}: ${h}`);
-    for (const line of log) console.log(`    ${line}`);
-  } finally {
-    await browser.close();
-  }
-}
-
 const work = await mkdtemp(path.join(tmpdir(), 'wish-tree-lighthouse-'));
 const api = await startApi();
 let web;
@@ -267,14 +170,12 @@ try {
       if (!result) throw new Error(`Lighthouse returned nothing for ${route}`);
       if (result.lhr.runtimeError) throw new Error(`${route}: ${result.lhr.runtimeError.message}`);
       lhrs.push(result.lhr);
-      traceShifts(result.artifacts);
     }
     const lhr = medianRun(lhrs);
     const row = names.map((n) => pct(lhr.categories[n]?.score ?? null).padStart(8)).join('');
     const all = lhrs.map((r) => pct(r.categories.performance?.score ?? null).trim()).join(', ');
     console.log(`${route.padEnd(14)}${row}   (performance runs: ${all})`);
     console.log(details(lhr, web.origin).join('\n'));
-    await probe(web.origin, route);
     for (const name of names) {
       const category = lhr.categories[name];
       const score = category?.score ?? 0;
