@@ -1,0 +1,41 @@
+name: setup
+description: Installs pnpm, Node (version from .nvmrc), optionally Go, and the locked dependencies.
+
+inputs:
+  go:
+    description: Set to true to install Go and golangci-lint support.
+    required: false
+    default: 'false'
+  chromium:
+    description: Set to true to install the locked Playwright Chromium.
+    required: false
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    # pnpm first, so setup-node can cache its store. The version comes from packageManager.
+    - uses: pnpm/action-setup@v4
+
+    - uses: actions/setup-node@v4
+      with:
+        node-version-file: .nvmrc
+        cache: pnpm
+
+    # Matches the Go image in the Dockerfile. go.mod keeps its compatible minimum version.
+    - if: inputs.go == 'true'
+      uses: actions/setup-go@v5
+      with:
+        go-version: '1.26.4'
+        cache-dependency-path: backend/go.sum
+
+    - if: inputs.go == 'true'
+      shell: bash
+      run: echo "GOTOOLCHAIN=local" >> "$GITHUB_ENV"
+
+    - shell: bash
+      run: pnpm install --frozen-lockfile
+
+    - if: inputs.chromium == 'true'
+      shell: bash
+      run: pnpm --filter @wish-tree/frontend exec playwright install --with-deps chromium
