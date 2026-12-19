@@ -19,14 +19,18 @@ let browser: Browser | undefined;
 let api: Running | undefined;
 let dist = '';
 const open: { context: BrowserContext; web: Running }[] = [];
+const profiles: string[] = [];
 
-/** Full Chromium in new headless mode: the old headless shell has no install check. */
-async function launch(): Promise<Browser> {
+/**
+ * Full Chromium in new headless mode (the old headless shell has no install check), else the
+ * installed Google Chrome.
+ */
+async function withChromium<T>(start: (channel: string) => Promise<T>): Promise<T> {
   try {
-    return await chromium.launch({ channel: 'chromium' });
+    return await start('chromium');
   } catch (bundled) {
     try {
-      return await chromium.launch({ channel: 'chrome' });
+      return await start('chrome');
     } catch {
       throw new Error(
         'No browser for the install and offline tests. Run `pnpm --filter @wish-tree/frontend ' +
@@ -38,9 +42,12 @@ async function launch(): Promise<Browser> {
 }
 
 /** A new server for the build and a new browser context, so nothing carries over. */
-async function visit(route = '/'): Promise<{ page: Page; context: BrowserContext; web: Running }> {
+async function visit(
+  route = '/',
+  newContext: () => Promise<BrowserContext> = () => browser!.newContext(),
+): Promise<{ page: Page; context: BrowserContext; web: Running }> {
   const web = await serveApp(dist);
-  const context = await browser!.newContext();
+  const context = await newContext();
   open.push({ context, web });
   const page = await context.newPage();
   await page.goto(web.origin + route);
@@ -59,7 +66,7 @@ beforeAll(async () => {
   api = await startApi();
   dist = await mkdtemp(path.join(tmpdir(), 'wish-tree-pwa-'));
   await buildApp({ outDir: dist, apiOrigin: api.origin });
-  browser = await launch();
+  browser = await withChromium((channel) => chromium.launch({ channel }));
 }, 180_000);
 
 afterEach(async () => {
@@ -72,12 +79,18 @@ afterEach(async () => {
 afterAll(async () => {
   await browser?.close();
   await api?.close();
-  if (dist) await rm(dist, { recursive: true, force: true });
+  for (const dir of [dist, ...profiles]) if (dir) await rm(dir, { recursive: true, force: true });
 });
 
 describe('install', () => {
   it('passes Chromium’s own install check', async () => {
-    const { page, context } = await visit();
+    // A normal profile: Chromium never offers to install from an incognito window, and every
+    // newContext() is one.
+    const profile = await mkdtemp(path.join(tmpdir(), 'wish-tree-profile-'));
+    profiles.push(profile);
+    const { page, context } = await visit('/', () =>
+      withChromium((channel) => chromium.launchPersistentContext(profile, { channel })),
+    );
     await page.getByRole('heading', { name: en.board.title }).waitFor(VISIBLE);
     await waitForWorker(page);
 
