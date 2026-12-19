@@ -49,6 +49,23 @@ One person deploys the shared dev stack by hand the first time; everyone else po
 10. Demo data and NGO staff: `STAGE=dev ./scripts/seed-demo.sh seed` writes three sample NGOs and twelve sample wishes in every status (two waiting for review, two in Hindi), with drawn sample pictures (no real children or letters). An NGO staff member signs up in the app, then `STAGE=dev ./scripts/seed-demo.sh link <their email> demo-ngo-1` sets `custom:ngoId`, adds them to `ngo` and removes them from `donor`. They sign in again to get the new token, and can set the NGO's name, city and address on the profile page.
 11. Smoke test: `curl <ApiUrl>health`.
 
+## Turn on push notifications
+
+Push notifications are off until the stack has a VAPID key pair. The public key goes in the config; the private key stays in SSM Parameter Store and only the push worker can read it.
+
+1. Make a key pair (any Web Push tool works): `npx web-push generate-vapid-keys`.
+2. Store the private key as a SecureString, under the AWS managed key:
+
+   ```bash
+   aws ssm put-parameter --region ap-southeast-2 --type SecureString \
+     --name /wish-tree/dev/vapid-private-key --value '<private key>'
+   ```
+
+3. Set `VAPID_PUBLIC_KEY=<public key>` in `.env` and in the deploy config `/wish-tree/dev/config` ([live dev stage](live-dev-stage.md)), then deploy.
+4. Check: `curl <ApiUrl>push/config` answers `"enabled":true`.
+
+Keep the pair: a new key pair makes every saved subscription stop working, and users must turn notifications on again.
+
 ## Check the IAM policies
 
 Run IAM Access Analyzer on the deployed stack after any IAM change and before a `prod` deploy. It only reads, but it needs AWS credentials, so CI can't run it. It checks every inline role policy of the stack and prints only `ERROR` and `SECURITY_WARNING` findings, so no output means no findings.
@@ -70,7 +87,7 @@ rm -f policy.json
 
 ## Notes
 
-- The letters bucket and its S3 access-log bucket are `RETAIN` (children's data and its audit trail); other resources are `DESTROY` so `cdk destroy` cleans up. All three tables have point-in-time recovery.
+- The letters bucket and its S3 access-log bucket are `RETAIN` (children's data and its audit trail); other resources are `DESTROY` so `cdk destroy` cleans up. All four tables have point-in-time recovery.
 - Lambda concurrency: the API Lambdas are bounded by the API throttling ([the API](../architecture/api.md#how-the-api-behaves)). `PIPELINE_RESERVED_CONCURRENCY` caps the pipeline, but AWS keeps at least 100 unreserved, so new accounts with a total limit of 10 can't reserve any. Leave it empty there.
 
 **Next:** [AWS account limits](aws-account.md)

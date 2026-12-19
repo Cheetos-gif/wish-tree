@@ -30,6 +30,8 @@ export interface DeployConfig {
   pipelineReservedConcurrency?: number;
   /** Git branch Amplify builds. */
   amplifyBranch: string;
+  /** VAPID public key for Web Push. Unset: push notifications are off. */
+  vapidPublicKey?: string;
 }
 
 type Env = Record<string, string | undefined>;
@@ -37,6 +39,8 @@ type Env = Record<string, string | undefined>;
 const STAGE_RE = /^[a-z][a-z0-9-]{0,11}$/;
 const REGION_RE = /^[a-z]{2}(-gov)?-[a-z]+-\d$/;
 const ORIGIN_RE = /^https?:\/\/[^\s,*/]+$/;
+/** An uncompressed P-256 public key (65 bytes, starts with 0x04) in base64url. */
+const VAPID_PUBLIC_KEY_RE = /^B[A-Za-z0-9_-]{86}$/;
 
 /**
  * Regions a geography inference profile can be called from (global. works anywhere).
@@ -110,6 +114,11 @@ export function readConfig(env: Env): DeployConfig {
     throw new Error('PIPELINE_RESERVED_CONCURRENCY must be a positive whole number');
   }
 
+  const vapidPublicKey = optional('VAPID_PUBLIC_KEY');
+  if (vapidPublicKey !== undefined && !VAPID_PUBLIC_KEY_RE.test(vapidPublicKey)) {
+    throw new Error('VAPID_PUBLIC_KEY must be the 87-character base64url public key');
+  }
+
   return {
     stage,
     region,
@@ -128,6 +137,7 @@ export function readConfig(env: Env): DeployConfig {
       .filter(Boolean),
     pipelineReservedConcurrency,
     amplifyBranch: optional('AMPLIFY_BRANCH') ?? 'main',
+    vapidPublicKey,
   };
 }
 

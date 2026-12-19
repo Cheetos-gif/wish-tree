@@ -329,6 +329,94 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/push/config': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Whether push notifications are set up, and the public key (public)
+     * @description `enabled` is false until the server has a VAPID key pair; hide the push settings then.
+     *     `publicKey` is the VAPID public key (base64url) for
+     *     `PushManager.subscribe({ applicationServerKey })`.
+     */
+    get: operations['getPushConfig'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/push/subscriptions': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Save this device's push subscription (donor or ngo)
+     * @description Creates or replaces the caller's subscription for this browser, keyed by its endpoint.
+     *     `kinds` picks the notifications: NGO staff may choose `letterReady` and `wishClaimed`,
+     *     donors `giftReceived` and `delivered`. The endpoint must belong to a known browser push
+     *     service. At most 10 devices per account. 409 when push is not set up on this server or
+     *     the account already has 10 devices.
+     */
+    put: operations['savePushSubscription'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/push/subscriptions/{subscriptionId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Remove one of the caller's push subscriptions (signed in)
+     * @description Call it when the user turns push off on this device or signs out. Removing an id the
+     *     caller doesn't have is not an error.
+     */
+    delete: operations['deletePushSubscription'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/push/test': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Send a test notification to every device of the caller (donor or ngo)
+     * @description Queues one test notification; it arrives within seconds on each subscribed device.
+     *     409 when push is not set up on this server.
+     */
+    post: operations['sendTestPush'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -579,6 +667,41 @@ export interface components {
     UpdateStatusResponse: {
       data: components['schemas']['StatusResult'];
     };
+    /**
+     * @description letterReady and wishClaimed go to NGO staff; giftReceived and delivered to the donor.
+     * @enum {string}
+     */
+    PushKind: 'letterReady' | 'wishClaimed' | 'giftReceived' | 'delivered';
+    /** @enum {string} */
+    PushLanguage: 'en' | 'hi';
+    PushConfig: {
+      enabled: boolean;
+      /** @description VAPID public key, base64url. Present when enabled. */
+      publicKey?: string;
+    };
+    PushConfigResponse: {
+      data: components['schemas']['PushConfig'];
+    };
+    PushSubscriptionKeys: {
+      p256dh: string;
+      auth: string;
+    };
+    /** @description The browser's PushSubscription.toJSON(), plus what to send and in which language. */
+    PushSubscriptionInput: {
+      endpoint: string;
+      keys: components['schemas']['PushSubscriptionKeys'];
+      kinds: components['schemas']['PushKind'][];
+      language: components['schemas']['PushLanguage'];
+    };
+    PushSubscription: {
+      /** @description Pass it to DELETE /push/subscriptions/{subscriptionId}. */
+      subscriptionId: string;
+      kinds: components['schemas']['PushKind'][];
+      language: components['schemas']['PushLanguage'];
+    };
+    PushSubscriptionResponse: {
+      data: components['schemas']['PushSubscription'];
+    };
     /** @enum {string} */
     ErrorCode:
       | 'validation_error'
@@ -668,6 +791,7 @@ export interface components {
     };
   };
   parameters: {
+    SubscriptionId: string;
     WishId: string;
     /** @description Only wishes in this status. Omit for all. */
     NgoStatusQuery: components['schemas']['WishStatus'];
@@ -1115,6 +1239,101 @@ export interface operations {
       401: components['responses']['Unauthorized'];
       403: components['responses']['Forbidden'];
       404: components['responses']['NotFound'];
+      500: components['responses']['InternalError'];
+    };
+  };
+  getPushConfig: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Push settings */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PushConfigResponse'];
+        };
+      };
+      500: components['responses']['InternalError'];
+    };
+  };
+  savePushSubscription: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['PushSubscriptionInput'];
+      };
+    };
+    responses: {
+      /** @description The saved subscription */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PushSubscriptionResponse'];
+        };
+      };
+      400: components['responses']['BadRequest'];
+      401: components['responses']['Unauthorized'];
+      403: components['responses']['Forbidden'];
+      409: components['responses']['Conflict'];
+      500: components['responses']['InternalError'];
+    };
+  };
+  deletePushSubscription: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        subscriptionId: components['parameters']['SubscriptionId'];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Removed */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      400: components['responses']['BadRequest'];
+      401: components['responses']['Unauthorized'];
+      500: components['responses']['InternalError'];
+    };
+  };
+  sendTestPush: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Queued */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      401: components['responses']['Unauthorized'];
+      403: components['responses']['Forbidden'];
+      409: components['responses']['Conflict'];
       500: components['responses']['InternalError'];
     };
   };

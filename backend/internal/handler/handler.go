@@ -45,6 +45,11 @@ type Wishes interface {
 	CheckThankYouUpload(ctx context.Context, wishID, ngoID string) error
 	MyWishes(ctx context.Context, q wish.DonorListQuery) (wish.Page, error)
 	MyWish(ctx context.Context, wishID, donorID string) (*wish.Wish, *wish.NGO, error)
+	PushConfig() (bool, string)
+	SavePushSubscription(ctx context.Context, u wish.PushUser, in api.PushSubscriptionInput) (*wish.PushSubscription, error)
+	DeletePushSubscription(ctx context.Context, userID, subscriptionID string) error
+	SendTestPush(ctx context.Context, userID string) error
+	DeliverPush(ctx context.Context, ev wish.PushEvent) error
 }
 
 // Presigner signs S3 POST forms (implemented by *s3.PresignClient).
@@ -499,4 +504,100 @@ func (a *API) GetMyWish(ctx context.Context, req Request) (Response, error) {
 		return a.d.Web.Error(ctx, err), nil
 	}
 	return a.d.Web.JSON(http.StatusOK, api.DonorWishResponse{Data: w.ForDonor(ngo)}), nil
+}
+
+// GetPushConfig (public): whether push is on, and the VAPID public key the browser needs.
+func (a *API) GetPushConfig(context.Context, Request) (Response, error) {
+	on, key := a.d.Wishes.PushConfig()
+	out := api.PushConfig{Enabled: on}
+	if on {
+		out.PublicKey = &key
+	}
+	return a.d.Web.JSON(http.StatusOK, api.PushConfigResponse{Data: out}), nil
+}
+
+// pushUser is the caller as NGO staff (with a linked NGO) or a donor.
+func pushUser(req Request) (wish.PushUser, error) {
+	caller, err := auth.FromRequest(req)
+	if err != nil {
+		return wish.PushUser{}, err
+	}
+	u := wish.PushUser{ID: caller.Sub, Donor: caller.In(auth.Donor)}
+	if caller.In(auth.NGO) {
+		if _, err := auth.Require(req, auth.NGO); err != nil {
+			return wish.PushUser{}, err
+		}
+		u.NGO, u.NGOID = true, caller.NGOID
+	}
+	if !u.NGO && !u.Donor {
+		return wish.PushUser{}, auth.ErrWrongGroup
+	}
+	return u, nil
+}
+
+// SavePushSubscription (ngo or donor): turns on notifications for this browser.
+func (a *API) SavePushSubscription(ctx context.Context, req Request) (Response, error) {
+	u, err := pushUser(req)
+	if err != nil {
+		return a.d.Web.Error(ctx, err), nil
+	}
+	var in api.PushSubscriptionInput
+	if err := web.DecodeJSON(req, &in); err != nil {
+		return a.d.Web.Error(ctx, err), nil
+	}
+	sub, err := a.d.Wishes.SavePushSubscription(ctx, u, in)
+	if err != nil {
+		return a.d.Web.Error(ctx, err), nil
+	}
+	return a.d.Web.JSON(http.StatusOK, api.PushSubscriptionResponse{Data: api.PushSubscription{
+		SubscriptionId: sub.SubscriptionID, Kinds: sub.Kinds, Language: api.PushLanguage(sub.Language),
+	}}), nil
+}
+
+var subscriptionIDRE = regexp.MustCompile(`^[a-f0-9]{32}$`)
+
+// DeletePushSubscription (signed in): turns off notifications for one of the caller's browsers.
+func (a *API) DeletePushSubscription(ctx context.Context, req Request) (Response, error) {
+	caller, err := auth.FromRequest(req)
+	if err != nil {
+		return a.d.Web.Error(ctx, err), nil
+	}
+	id := req.PathParameters["subscriptionId"]
+	if !subscriptionIDRE.MatchString(id) {
+		return a.d.Web.Error(ctx, wish.Invalid("subscriptionId", "must be 32 lowercase hex digits")), nil
+	}
+	if err := a.d.Wishes.DeletePushSubscription(ctx, caller.Sub, id); err != nil {
+		return a.d.Web.Error(ctx, err), nil
+	}
+	return a.d.Web.NoContent(http.StatusNoContent), nil
+}
+
+// SendTestPush (ngo or donor): sends a test notification to every device of the caller.
+func (a *API) SendTestPush(ctx context.Context, req Request) (Response, error) {
+	u, err := pushUser(req)
+	if err != nil {
+		return a.d.Web.Error(ctx, err), nil
+	}
+	if err := a.d.Wishes.SendTestPush(ctx, u.ID); err != nil {
+		return a.d.Web.Error(ctx, err), nil
+	}
+	return a.d.Web.NoContent(http.StatusNoContent), nil
+}
+
+// SendPushNotifications is the push queue worker, not an API route. Failed messages are
+// reported back so SQS retries them, then moves them to the dead-letter queue.
+func (a *API) SendPushNotifications(ctx context.Context, ev events.SQSEvent) (events.SQSEventResponse, error) {
+	var out events.SQSEventResponse
+	for _, m := range ev.Records {
+		var pe wish.PushEvent
+		err := json.Unmarshal([]byte(m.Body), &pe)
+		if err == nil {
+			err = a.d.Wishes.DeliverPush(ctx, pe)
+		}
+		if err != nil {
+			slog.ErrorContext(ctx, "push notification job failed", "messageId", m.MessageId, "err", err)
+			out.BatchItemFailures = append(out.BatchItemFailures, events.SQSBatchItemFailure{ItemIdentifier: m.MessageId})
+		}
+	}
+	return out, nil
 }

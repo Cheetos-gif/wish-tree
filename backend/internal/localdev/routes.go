@@ -35,21 +35,25 @@ type operation func(context.Context, handler.Request) (handler.Response, error)
 // buildRoutes fails on a missing, duplicate or unused entry.
 func operations(a *handler.API) map[string]operation {
 	return map[string]operation{
-		"health":        a.Health,
-		"uploadUrl":     a.UploadURL,
-		"listWishes":    a.ListWishes,
-		"getWish":       a.GetWish,
-		"claimWish":     a.ClaimWish,
-		"reviewWish":    a.ReviewWish,
-		"approveWish":   a.ApproveWish,
-		"rejectWish":    a.RejectWish,
-		"updateStatus":  a.UpdateStatus,
-		"getNgoProfile": a.GetNGOProfile,
-		"putNgoProfile": a.PutNGOProfile,
-		"listNgoWishes": a.ListNGOWishes,
-		"getNgoWish":    a.GetNGOWish,
-		"listMyWishes":  a.ListMyWishes,
-		"getMyWish":     a.GetMyWish,
+		"health":                 a.Health,
+		"uploadUrl":              a.UploadURL,
+		"listWishes":             a.ListWishes,
+		"getWish":                a.GetWish,
+		"claimWish":              a.ClaimWish,
+		"reviewWish":             a.ReviewWish,
+		"approveWish":            a.ApproveWish,
+		"rejectWish":             a.RejectWish,
+		"updateStatus":           a.UpdateStatus,
+		"getNgoProfile":          a.GetNGOProfile,
+		"putNgoProfile":          a.PutNGOProfile,
+		"listNgoWishes":          a.ListNGOWishes,
+		"getNgoWish":             a.GetNGOWish,
+		"listMyWishes":           a.ListMyWishes,
+		"getMyWish":              a.GetMyWish,
+		"getPushConfig":          a.GetPushConfig,
+		"savePushSubscription":   a.SavePushSubscription,
+		"deletePushSubscription": a.DeletePushSubscription,
+		"sendTestPush":           a.SendTestPush,
 	}
 }
 
@@ -165,7 +169,7 @@ func (rt *router) corsHeaders(h http.Header) {
 func (rt *router) preflight(w http.ResponseWriter, _ *http.Request) {
 	rt.corsHeaders(w.Header())
 	w.Header().Set("Access-Control-Allow-Headers", "Content-Type,Authorization")
-	w.Header().Set("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,OPTIONS")
+	w.Header().Set("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS")
 	w.WriteHeader(http.StatusNoContent)
 }
 

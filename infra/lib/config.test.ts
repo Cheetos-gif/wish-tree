@@ -71,6 +71,11 @@ describe('readConfig', () => {
     ],
     ['eu. profile in ap-south-1', { ...base, BEDROCK_MODEL_ID: 'eu.anthropic.m-v1:0' }, /eu\./],
     ['jp. profile in ap-south-1', { ...base, BEDROCK_MODEL_ID: 'jp.anthropic.m-v1:0' }, /jp\./],
+    [
+      'a VAPID private key as the public key',
+      { ...base, VAPID_PUBLIC_KEY: 'A'.repeat(43) },
+      /VAPID/,
+    ],
   ] as const) {
     it(`rejects ${name}`, () => {
       assert.throws(() => readConfig(env), message);
@@ -101,6 +106,7 @@ describe('readConfig', () => {
       { ...base, BEDROCK_MODEL_ID: 'global.anthropic.m-v1:0', BEDROCK_REGION: 'sa-east-1' },
     ],
     ['plain model id anywhere', { ...base, BEDROCK_REGION: 'eu-west-1' }],
+    ['a VAPID public key', { ...base, VAPID_PUBLIC_KEY: 'B' + 'x'.repeat(86) }],
   ] as const) {
     it(`accepts ${name}`, () => {
       assert.doesNotThrow(() => readConfig(env));
