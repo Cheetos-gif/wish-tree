@@ -4,7 +4,7 @@ Built for **Winter Hacks** (WeMakeDevs x AWS Builder Center).
 
 NGO staff upload photos of children's handwritten wish letters. An AWS pipeline reads the letter (Bedrock vision for Hindi and English handwriting), pulls out the wish, age and a gift idea, hides names and blurs faces. NGO staff check each wish against the original letter and publish it, or turn it down. Donors browse a public wish board in English or Hindi, grant a wish and send the gift to the NGO. The NGO marks the gift received and delivered and uploads a thank-you note. The donor gets an email when they claim and when the gift is delivered.
 
-> Status: **API, web app and infrastructure implemented and tested offline.** The AI pipeline (`backend/src/handlers/pipeline.ts`) is still a stub; `scripts/seed-demo.sh` fills a deployed stack with sample wishes so the app works end to end without it. Nothing has been deployed from this branch yet.
+> Status: **deployed (dev stage)** at https://wish-tree.upayan.dev. The API, web app, infrastructure and AI pipeline are implemented. The stack runs in AWS account 936274645053, region `ap-southeast-2`. A merge to `main` deploys by itself (see Deploy). Open points: CloudFront needs AWS account verification (issue #28, so images use `CDN_MODE=api` for now), and there is no `prod` stage yet.
 
 ## Architecture
 
@@ -16,7 +16,7 @@ NGO staff upload photos of children's handwritten wish letters. An AWS pipeline 
                                                                    ▼
                           S3 (redacted images) ◀── redacted image    DynamoDB Wishes (PendingReview)
                                   ▲
-                          CloudFront (only public path to images)
+                          CloudFront, or the image API when CDN_MODE=api (only public path to images)
 
  React app (Amplify) ──▶ API Gateway (REST, imported from openapi/openapi.yaml:
         │                   Cognito authorizer + body/params validation)
@@ -37,8 +37,8 @@ Wish lifecycle (`WishStatus`): `PendingReview` → `Open` → `Claimed` → `Gif
 | API         | API Gateway REST from OpenAPI + Lambda (Go, `provided.al2023`, arm64)                                     |
 | Auth        | Cognito user pool, groups `ngo` and `donor`, post-confirmation trigger (Go)                               |
 | Data        | DynamoDB wishes (GSIs `status-city-index`, `ngoId-status-index`, `donorId-claimedAt-index`), NGOs, donors |
-| Storage     | Private S3 bucket (originals, `letters/` prefix); redacted bucket behind CloudFront                       |
-| AI pipeline | Bedrock, Rekognition (Lambda on Node 26, TypeScript; stub for now)                                        |
+| Storage     | Private S3 bucket (originals, `letters/` prefix); redacted bucket behind CloudFront or the image API      |
+| AI pipeline | Bedrock, Rekognition (Lambda on Node, TypeScript, `backend/src/handlers/pipeline/`)                       |
 | Email       | SES                                                                                                       |
 | Cost guard  | AWS Budget, $10/month, emails at 50% / 80% actual and 100% forecast                                       |
 
@@ -262,6 +262,15 @@ An account created through [Sign up for AWS (new)](https://docs.aws.amazon.com/a
 - **One region, and you do not choose it.** AWS assigns the region from the contact country: India maps to Asia Pacific (Sydney) `ap-southeast-2`. Changing the contact address does not move it, and `ap-south-1` is refused. Set `WISH_TREE_REGION` to the project's region, or activate advanced features. See [AWS Regions for your projects](https://docs.aws.amazon.com/accounts/latest/reference/project-regions.html).
 - **No cross-region features.** A Bedrock `in.`, `apac.` or `global.` inference profile is one, so use a plain model id in the project region. The code supports both.
 - **Textract needs the Paid Plan.** The pipeline therefore reads handwriting with Bedrock vision alone, which it needs anyway for Hindi, and the stack grants no Textract action.
+- **CloudFront needs account verification.** A new account gets `Your account must be verified before you can add new CloudFront resources` from CloudFormation. Open an AWS Support case (Account and billing, Account Activation, Account Verification). Until AWS answers, set `CDN_MODE=api`. The stack then serves redacted images through a small public API Gateway (`ImageApi`, stage `img`) that reads only `wishes/*` and `thank-you/*` from the redacted bucket. It has no edge cache. Switch back with `CDN_MODE=cloudfront` after verification, then re-seed or migrate stored `redactedImageUrl` values, because they hold the old host. Tracked in issue #28.
+
+### The live dev stage
+
+- **Web app:** https://wish-tree.upayan.dev (Amplify app `d2odpkg7ro7n0k`, branch `main`). DNS is in Cloudflare: the `wish-tree` CNAME to Amplify, one certificate CNAME, and three SES DKIM CNAMEs.
+- **Email:** SES sends from `noreply@wish-tree.upayan.dev` (domain identity `SES_SENDER_DOMAIN`). The account is in the SES sandbox, so every recipient must be a verified address listed in `SES_SANDBOX_RECIPIENTS`.
+- **Config:** `/wish-tree/dev/config` in SSM Parameter Store holds the deploy settings that CI uses. Update it with `aws ssm put-parameter --overwrite` when `.env` changes.
+- **CI roles (not in the stack):** an IAM OIDC provider for GitHub and the roles `wish-tree-github-infra-deploy` and `wish-tree-github-deploy`. Their trust policy uses the repo's immutable subject `repo:Cheetos-gif@182199486/wish-tree@1500922246:ref:refs/heads/main`. Recreate them if the repo is renamed or moved.
+- **NGO staff:** after an NGO user signs up, run `STAGE=dev ./scripts/seed-demo.sh link <email> <ngoId>`.
 
 ## Security review
 

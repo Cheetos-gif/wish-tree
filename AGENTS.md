@@ -70,7 +70,9 @@ Stay inside the area you were asked to change. Touching another owner's paths ad
 
 ## Known state
 
-- The AI pipeline (`backend/src/handlers/pipeline.ts`) is a stub. Its contract is in the file header and in issue #2. Nothing else is missing for an end-to-end run.
-- Deployment status: check `aws cloudformation describe-stacks` for the stacks `WishTree-<stage>`. Until the first deploy, the Amplify build and the Cognito sign-in are unverified.
-- `scripts/seed-demo.sh` fills a deployed stack with sample data, so the app works while the pipeline is a stub. The pipeline must skip upload ids that start with `demo-`.
+- The AI pipeline is implemented in `backend/src/handlers/pipeline/` (owner: @RK-NerdyBirdy). It must skip upload ids that start with `demo-`. It reads handwriting with Bedrock vision. Textract is not used.
+- Deployed: the `dev` stage, in account 936274645053, region `ap-southeast-2`. Web app: https://wish-tree.upayan.dev. There is no `prod` stage yet. The README section "The live dev stage" lists the pieces that live outside the stack (DNS, OIDC roles, SSM config).
+- CloudFront is blocked until AWS verifies the account (issue #28). Keep `CDN_MODE=api` in the SSM config until then.
+- A merge to `main` deploys by itself. CI is `check` (build, lint, tests, Go race tests, synth, three-OS matrix, Compose smoke test, workflow lint) on every pull request and on `main`. Branch protection needs a repo admin. Until it is on, never push to `main` directly.
+- `scripts/seed-demo.sh` fills a deployed stack with sample data. Use it for demos and NGO staff linking.
 - Open issues carry a severity label from `P0-blocker` to `P3-low` and one `area:` label.
