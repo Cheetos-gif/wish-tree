@@ -19,6 +19,7 @@ const (
 	WishesTable    = "wish-tree-local-wishes"
 	NGOsTable      = "wish-tree-local-ngos"
 	DonorsTable    = "wish-tree-local-donors"
+	PushTable      = "wish-tree-local-push-subscriptions" // created for parity; push is off locally
 	LettersBucket  = "wish-tree-local-letters"
 	RedactedBucket = "wish-tree-local-redacted"
 	DropOffQueue   = "wish-tree-local-dropoff"

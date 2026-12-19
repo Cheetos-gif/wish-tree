@@ -23,7 +23,9 @@ export function contentSecurityPolicy(o: CspOrigins): string {
     "style-src 'self'",
     "font-src 'self'",
     `img-src 'self' blob: ${o.cdnOrigin} ${o.lettersOrigin}`,
-    `connect-src 'self' ${o.apiOrigin} ${o.cognitoOrigin} ${o.lettersOrigin}`,
+    // The CDN is here too: a service worker that passes image requests through uses fetch().
+    `connect-src 'self' ${o.apiOrigin} ${o.cognitoOrigin} ${o.cdnOrigin} ${o.lettersOrigin}`,
+    "worker-src 'self'",
     "manifest-src 'self'",
     "object-src 'none'",
     "base-uri 'self'",
@@ -57,6 +59,20 @@ export function appSecurityHeaders(o: CspOrigins): string {
     block('**', all),
     // Vite puts a content hash in every file name under assets/, so they never change.
     block('assets/**', [['Cache-Control', 'public, max-age=31536000, immutable']]),
+    // The browser must always fetch a new service worker, or an update never arrives.
+    block('sw.js', [
+      ['Cache-Control', 'no-cache'],
+      ['Service-Worker-Allowed', '/'],
+    ]),
+    block('*.webmanifest', [['Content-Type', 'application/manifest+json']]),
     '',
   ].join('\n');
 }
+
+/**
+ * Amplify rewrite source for the single-page app: paths without an extension, or with an
+ * extension not listed here, get index.html so React Router can handle them. Static files
+ * (assets, icons, sw.js, the web app manifest) must have their extension listed.
+ */
+export const SPA_REWRITE_SOURCE =
+  '</^[^.]+$|\\.(?!(css|gif|ico|jpg|js|png|txt|svg|woff|woff2|ttf|map|json|webp|webmanifest)$)([^.]+$)/>';

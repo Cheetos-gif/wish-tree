@@ -100,6 +100,48 @@ func (e PublicWishStatus) Valid() bool {
 	}
 }
 
+// Defines values for PushKind.
+const (
+	PushKindDelivered    PushKind = "delivered"
+	PushKindGiftReceived PushKind = "giftReceived"
+	PushKindLetterReady  PushKind = "letterReady"
+	PushKindWishClaimed  PushKind = "wishClaimed"
+)
+
+// Valid indicates whether the value is a known member of the PushKind enum.
+func (e PushKind) Valid() bool {
+	switch e {
+	case PushKindDelivered:
+		return true
+	case PushKindGiftReceived:
+		return true
+	case PushKindLetterReady:
+		return true
+	case PushKindWishClaimed:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PushLanguage.
+const (
+	En PushLanguage = "en"
+	Hi PushLanguage = "hi"
+)
+
+// Valid indicates whether the value is a known member of the PushLanguage enum.
+func (e PushLanguage) Valid() bool {
+	switch e {
+	case En:
+		return true
+	case Hi:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RejectReason.
 const (
 	Duplicate  RejectReason = "duplicate"
@@ -420,6 +462,53 @@ type PublicWishResponse struct {
 // PublicWishStatus Statuses visible on the public board.
 type PublicWishStatus string
 
+// PushConfig defines model for PushConfig.
+type PushConfig struct {
+	Enabled bool `json:"enabled"`
+
+	// PublicKey VAPID public key, base64url. Present when enabled.
+	PublicKey *string `json:"publicKey,omitempty"`
+}
+
+// PushConfigResponse defines model for PushConfigResponse.
+type PushConfigResponse struct {
+	Data PushConfig `json:"data"`
+}
+
+// PushKind letterReady and wishClaimed go to NGO staff; giftReceived and delivered to the donor.
+type PushKind string
+
+// PushLanguage defines model for PushLanguage.
+type PushLanguage string
+
+// PushSubscription defines model for PushSubscription.
+type PushSubscription struct {
+	Kinds    []PushKind   `json:"kinds"`
+	Language PushLanguage `json:"language"`
+
+	// SubscriptionId Pass it to DELETE /push/subscriptions/{subscriptionId}.
+	SubscriptionId string `json:"subscriptionId"`
+}
+
+// PushSubscriptionInput The browser's PushSubscription.toJSON(), plus what to send and in which language.
+type PushSubscriptionInput struct {
+	Endpoint string               `json:"endpoint"`
+	Keys     PushSubscriptionKeys `json:"keys"`
+	Kinds    []PushKind           `json:"kinds"`
+	Language PushLanguage         `json:"language"`
+}
+
+// PushSubscriptionKeys defines model for PushSubscriptionKeys.
+type PushSubscriptionKeys struct {
+	Auth   string `json:"auth"`
+	P256dh string `json:"p256dh"`
+}
+
+// PushSubscriptionResponse defines model for PushSubscriptionResponse.
+type PushSubscriptionResponse struct {
+	Data PushSubscription `json:"data"`
+}
+
 // RejectReason Why the NGO turned the letter down.
 type RejectReason string
 
@@ -538,6 +627,9 @@ type NgoStatusQuery = WishStatus
 // StatusQuery Statuses visible on the public board.
 type StatusQuery = PublicWishStatus
 
+// SubscriptionId defines model for SubscriptionId.
+type SubscriptionId = string
+
 // WishId defines model for WishId.
 type WishId = string
 
@@ -598,6 +690,9 @@ type ListWishesParams struct {
 
 // PutNgoProfileJSONRequestBody defines body for PutNgoProfile for application/json ContentType.
 type PutNgoProfileJSONRequestBody = NgoProfileInput
+
+// SavePushSubscriptionJSONRequestBody defines body for SavePushSubscription for application/json ContentType.
+type SavePushSubscriptionJSONRequestBody = PushSubscriptionInput
 
 // UploadUrlJSONRequestBody defines body for UploadUrl for application/json ContentType.
 type UploadUrlJSONRequestBody = UploadUrlRequest
