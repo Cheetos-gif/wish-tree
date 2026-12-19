@@ -1,6 +1,6 @@
 import type { Messages } from './en';
 
-/** Hindi UI strings. Keys must match en.ts exactly. Needs a review by a native speaker. */
+/** Hindi UI strings. Keys must match en.ts exactly (src/i18n/parity.test.ts checks it). Reviewed in full on 20 Dec 2026 (issue #11). */
 export const hi: Messages = {
   common: {
     appName: 'विश ट्री',
