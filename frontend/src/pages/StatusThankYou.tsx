@@ -14,7 +14,14 @@ export default function StatusThankYou() {
   const q = useMyWish(wishId);
 
   if (q.isPending) return <Loading />;
-  if (q.isError) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
+  if (q.isError)
+    return (
+      <ErrorState
+        error={q.error}
+        onRetry={() => q.refetch()}
+        back={{ to: '/my-wishes', label: t('nav.myWishes') }}
+      />
+    );
   const wish = q.data;
   const title = t('track.title');
 
