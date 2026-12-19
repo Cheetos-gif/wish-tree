@@ -18,7 +18,26 @@ interface FakeCall {
   init: Parameters<FetchLike>[1];
 }
 
-type FakeStep = { status: number; body: unknown } | { throws: Error };
+type FakeStep =
+  | { status: number; body: unknown }
+  | { throws: Error }
+  /** Never answers; rejects with the abort reason once the request is cancelled. */
+  | { hang: true }
+  /** Answers once the test calls release(). */
+  | { deferred: Deferred };
+
+interface Deferred {
+  release: (step: { status: number; body: unknown }) => void;
+  wait: Promise<{ status: number; body: unknown }>;
+}
+
+function deferred(): Deferred {
+  let release!: Deferred['release'];
+  const wait = new Promise<{ status: number; body: unknown }>((resolve) => {
+    release = resolve;
+  });
+  return { release, wait };
+}
 
 /** A fake HTTP client: answers each call with the next step, repeating the last one. */
 function fakeFetch(steps: FakeStep[]): { fetch: FetchLike; calls: FakeCall[] } {
@@ -30,13 +49,96 @@ function fakeFetch(steps: FakeStep[]): { fetch: FetchLike; calls: FakeCall[] } {
     index += 1;
     if (!step) throw new Error('no fake response');
     if ('throws' in step) throw step.throws;
+    const aborted = new Promise<never>((_, reject) => {
+      const signal = init.signal;
+      if (!signal) return;
+      if (signal.aborted) reject(signal.reason);
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+    // Steps that answer at once never wait on this, so a later abort must not go unhandled.
+    aborted.catch(() => undefined);
+    let reply: { status: number; body: unknown };
+    if ('hang' in step) {
+      reply = await aborted;
+    } else if ('deferred' in step) {
+      reply = await Promise.race([step.deferred.wait, aborted]);
+    } else {
+      reply = step;
+    }
     return {
-      ok: step.status >= 200 && step.status < 300,
-      status: step.status,
-      json: async () => step.body,
+      ok: reply.status >= 200 && reply.status < 300,
+      status: reply.status,
+      json: async () => reply.body,
     };
   };
   return { fetch, calls };
+}
+
+/**
+ * A fake clock for the extractor's sleep and now. settle() runs the promise to the end,
+ * moving the clock to the next timer whenever nothing else can happen.
+ */
+function fakeClock() {
+  let time = 0;
+  const timers: Array<{ at: number; resolve: () => void }> = [];
+  const sleeps: number[] = [];
+  const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+  const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
+    new Promise((resolve) => {
+      sleeps.push(ms);
+      if (signal?.aborted) {
+        resolve();
+        return;
+      }
+      const timer = { at: time + ms, resolve };
+      timers.push(timer);
+      signal?.addEventListener(
+        'abort',
+        () => {
+          const at = timers.indexOf(timer);
+          if (at >= 0) timers.splice(at, 1);
+          resolve();
+        },
+        { once: true },
+      );
+    });
+
+  /** Moves the clock forward by ms, firing every timer due on the way. */
+  const advance = async (ms: number): Promise<void> => {
+    const target = time + ms;
+    await flush();
+    for (;;) {
+      timers.sort((a, b) => a.at - b.at);
+      const next = timers[0];
+      if (!next || next.at > target) break;
+      timers.shift();
+      time = next.at;
+      next.resolve();
+      await flush();
+    }
+    time = target;
+    await flush();
+  };
+
+  const settle = async <T>(promise: Promise<T>): Promise<T> => {
+    const status = { done: false };
+    const tracked = promise.finally(() => {
+      status.done = true;
+    });
+    tracked.catch(() => undefined);
+    for (let guard = 0; guard < 100; guard += 1) {
+      await flush();
+      if (status.done) break;
+      timers.sort((a, b) => a.at - b.at);
+      const next = timers[0];
+      if (!next) break;
+      await advance(next.at - time);
+    }
+    return tracked;
+  };
+
+  return { sleep, now: () => time, advance, settle, sleeps, elapsed: () => time };
 }
 
 function answer(text: string, extraParts: unknown[] = []): { status: number; body: unknown } {
@@ -120,6 +222,7 @@ describe('createGeminiExtractor', () => {
 
   it('fails on a client error without retrying and keeps the response text out of logs and errors', async () => {
     const capture = createCaptureSink();
+    const clock = fakeClock();
     const http = fakeFetch([
       {
         status: 403,
@@ -131,10 +234,11 @@ describe('createGeminiExtractor', () => {
       getApiKey: async () => FAKE_KEY,
       modelId: 'gemini-test-flash',
       logger: createLogger(capture.sink),
-      sleep: async () => {},
+      sleep: clock.sleep,
+      now: clock.now,
     });
     await assert.rejects(
-      extract({ imageBytes: new Uint8Array([1]), contentType: 'image/jpeg' }),
+      clock.settle(extract({ imageBytes: new Uint8Array([1]), contentType: 'image/jpeg' })),
       (err: unknown) => {
         assert.ok(err instanceof GeminiApiError);
         assert.equal(err.code, 'PERMISSION_DENIED');
@@ -156,21 +260,118 @@ describe('createGeminiExtractor', () => {
       { throws: Object.assign(new Error('fetch failed'), { name: 'TypeError' }) },
     ] satisfies FakeStep[]) {
       const http = fakeFetch([first, answer(goodJson)]);
-      const sleeps: number[] = [];
+      const clock = fakeClock();
       const extract = createGeminiExtractor({
         fetch: http.fetch,
         getApiKey: async () => FAKE_KEY,
         modelId: 'gemini-test-flash',
         logger: createLogger(createCaptureSink().sink),
-        sleep: async (ms) => {
-          sleeps.push(ms);
-        },
+        sleep: clock.sleep,
+        now: clock.now,
       });
-      const result = await extract({ imageBytes: new Uint8Array([1]), contentType: 'image/jpeg' });
+      const result = await clock.settle(
+        extract({ imageBytes: new Uint8Array([1]), contentType: 'image/jpeg' }),
+      );
       assert.equal(result.wishText, SECRET_WISH);
       assert.equal(http.calls.length, 2);
-      assert.equal(sleeps.length, 1);
+      // Only the short backoff passed, not a hedge or a timeout.
+      assert.equal(clock.elapsed(), 500);
     }
+  });
+
+  it('starts a second request when the first is slow, and returns its answer', async () => {
+    const capture = createCaptureSink();
+    const http = fakeFetch([{ hang: true }, answer(goodJson)]);
+    const clock = fakeClock();
+    const extract = createGeminiExtractor({
+      fetch: http.fetch,
+      getApiKey: async () => FAKE_KEY,
+      modelId: 'gemini-test-flash',
+      logger: createLogger(capture.sink),
+      sleep: clock.sleep,
+      now: clock.now,
+    });
+    const result = await clock.settle(
+      extract({ imageBytes: new Uint8Array([1]), contentType: 'image/jpeg' }),
+    );
+    assert.equal(result.wishText, SECRET_WISH);
+    assert.equal(http.calls.length, 2);
+    // The answer came at the 12 s hedge, not after a 30 s timeout and a retry.
+    assert.equal(clock.elapsed(), 12_000);
+    assert.equal(http.calls[0]?.init.body, http.calls[1]?.init.body);
+    // The slow first request is cancelled once the second one answers.
+    assert.equal(http.calls[0]?.init.signal?.aborted, true);
+    const logged = capture.allLines.join('\n');
+    assert.ok(logged.includes('gemini starting another request'));
+    assert.ok(logged.includes('"elapsedMs":12000'));
+    assert.ok(!logged.includes(FAKE_KEY));
+    assert.ok(!logged.includes('Aarav'));
+  });
+
+  it('keeps the first request running and uses it when it answers before the second', async () => {
+    const slow = deferred();
+    const http = fakeFetch([{ deferred: slow }, { hang: true }]);
+    const clock = fakeClock();
+    const extract = createGeminiExtractor({
+      fetch: http.fetch,
+      getApiKey: async () => FAKE_KEY,
+      modelId: 'gemini-test-flash',
+      logger: createLogger(createCaptureSink().sink),
+      sleep: clock.sleep,
+      now: clock.now,
+    });
+    const running = extract({ imageBytes: new Uint8Array([1]), contentType: 'image/jpeg' });
+    await clock.advance(15_000);
+    assert.equal(http.calls.length, 2);
+    assert.equal(http.calls[0]?.init.signal?.aborted, false);
+    slow.release(answer(goodJson));
+    const result = await clock.settle(running);
+    assert.equal(result.wishText, SECRET_WISH);
+    assert.equal(http.calls.length, 2);
+    assert.equal(http.calls[1]?.init.signal?.aborted, true);
+  });
+
+  it('stays within the attempt limit and the total budget when Gemini never answers', async () => {
+    const capture = createCaptureSink();
+    const http = fakeFetch([{ hang: true }]);
+    const clock = fakeClock();
+    const extract = createGeminiExtractor({
+      fetch: http.fetch,
+      getApiKey: async () => FAKE_KEY,
+      modelId: 'gemini-test-flash',
+      logger: createLogger(capture.sink),
+      sleep: clock.sleep,
+      now: clock.now,
+    });
+    await assert.rejects(
+      clock.settle(extract({ imageBytes: new Uint8Array([1]), contentType: 'image/jpeg' })),
+      (err: unknown) => err instanceof Error && err.name === 'TimeoutError',
+    );
+    // The first request, a hedge at 12 s and one more at 24 s, each capped at 45 s.
+    assert.equal(http.calls.length, 3);
+    assert.ok(clock.elapsed() <= 80_000, `took ${clock.elapsed()} ms`);
+    assert.equal(clock.elapsed(), 24_000 + 45_000);
+    assert.ok(http.calls.every((call) => call.init.signal?.aborted));
+  });
+
+  it('cuts the last request short so the whole read ends inside the total budget', async () => {
+    const http = fakeFetch([{ hang: true }]);
+    const clock = fakeClock();
+    const extract = createGeminiExtractor({
+      fetch: http.fetch,
+      getApiKey: async () => FAKE_KEY,
+      modelId: 'gemini-test-flash',
+      logger: createLogger(createCaptureSink().sink),
+      sleep: clock.sleep,
+      now: clock.now,
+      timeoutMs: 45_000,
+      hedgeAfterMs: 12_000,
+      totalBudgetMs: 50_000,
+    });
+    await assert.rejects(
+      clock.settle(extract({ imageBytes: new Uint8Array([1]), contentType: 'image/jpeg' })),
+    );
+    assert.equal(clock.elapsed(), 50_000);
   });
 
   it('rejects a blocked prompt and an answer that is not the wish JSON', async () => {

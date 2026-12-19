@@ -9,8 +9,15 @@ import type { ExtractWishInput, ExtractedWishData, FetchLike, Logger } from './t
 
 export const DEFAULT_GEMINI_MODEL_ID = 'gemini-3.6-flash';
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
-const DEFAULT_TIMEOUT_MS = 30_000;
-const DEFAULT_MAX_ATTEMPTS = 2;
+// A normal answer takes a few seconds, but Gemini sometimes sits on one request far longer.
+// So a second request starts if the first has not answered after HEDGE_AFTER_MS, the first one
+// keeps running, and whichever answers first wins. The total budget keeps the whole read well
+// inside the pipeline Lambda's 2-minute timeout.
+const DEFAULT_ATTEMPT_TIMEOUT_MS = 45_000;
+const DEFAULT_HEDGE_AFTER_MS = 12_000;
+const DEFAULT_TOTAL_BUDGET_MS = 80_000;
+const DEFAULT_MAX_ATTEMPTS = 3;
+const MIN_ATTEMPT_MS = 2_000;
 const BASE_BACKOFF_MS = 500;
 const RETRYABLE_HTTP_STATUS_CODES: ReadonlySet<number> = new Set([429, 500, 503, 504]);
 
@@ -22,9 +29,17 @@ export interface CreateGeminiExtractorOptions {
   getApiKey: () => Promise<string | undefined>;
   modelId: string;
   logger: Logger;
+  /** Longest one request may take. */
   timeoutMs?: number;
+  /** Starts another request when none has answered this long after the last one started. */
+  hedgeAfterMs?: number;
+  /** Longest the whole read may take, all requests together. */
+  totalBudgetMs?: number;
+  /** Most requests in all, counting the first one and every hedge or retry. */
   maxAttempts?: number;
-  sleep?: (ms: number) => Promise<void>;
+  /** Waits for ms, or resolves early when the signal aborts. */
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  now?: () => number;
 }
 
 /** Thrown when no API key is configured. Not an error in the letter, just a disabled fallback. */
@@ -48,9 +63,21 @@ export class GeminiApiError extends Error {
   }
 }
 
-const defaultSleep = (ms: number): Promise<void> =>
+const defaultSleep = (ms: number, signal?: AbortSignal): Promise<void> =>
   new Promise((resolve) => {
-    setTimeout(resolve, ms);
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
   });
 
 function readErrorStatus(body: unknown): string | undefined {
@@ -107,12 +134,21 @@ function errorLogFields(err: unknown): Record<string, unknown> {
   return { errorName: err instanceof Error && err.name ? err.name : 'UnknownError' };
 }
 
+type AttemptOutcome =
+  | { attempt: number; ok: true; value: ExtractedWishData }
+  | { attempt: number; ok: false; error: unknown };
+
+const HEDGE = Symbol('hedge');
+
 export function createGeminiExtractor(
   options: CreateGeminiExtractorOptions,
 ): (input: ExtractWishInput) => Promise<ExtractedWishData> {
   const { logger, modelId } = options;
   const sleep = options.sleep ?? defaultSleep;
-  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const now = options.now ?? Date.now;
+  const attemptTimeoutMs = options.timeoutMs ?? DEFAULT_ATTEMPT_TIMEOUT_MS;
+  const hedgeAfterMs = options.hedgeAfterMs ?? DEFAULT_HEDGE_AFTER_MS;
+  const totalBudgetMs = options.totalBudgetMs ?? DEFAULT_TOTAL_BUDGET_MS;
   const maxAttempts = Math.max(1, Math.floor(options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS));
   // The key goes in a header, never in the URL, so it cannot end up in a log line.
   const url = `${GEMINI_API_BASE}/${encodeURIComponent(modelId)}:generateContent`;
@@ -147,48 +183,131 @@ export function createGeminiExtractor(
       },
     });
 
-    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const startedAt = now();
+    const deadline = startedAt + totalBudgetMs;
+    const remainingMs = (): number => deadline - now();
+    // Aborting this one controller cancels every request and timer still running.
+    const done = new AbortController();
+    const pending = new Map<number, Promise<AttemptOutcome>>();
+    let launched = 0;
+    let hedgeTimer: Promise<typeof HEDGE> | undefined;
+    let hedgeTimerCancel: AbortController | undefined;
+
+    const runAttempt = async (attempt: number, timeoutMs: number): Promise<ExtractedWishData> => {
+      // The timeout runs on the same sleep as the hedge and the backoff, so tests can drive it.
+      const finished = new AbortController();
+      const timeout = new AbortController();
+      void sleep(timeoutMs, AbortSignal.any([done.signal, finished.signal])).then(() => {
+        if (!finished.signal.aborted && !done.signal.aborted) {
+          timeout.abort(new DOMException('Gemini request timed out', 'TimeoutError'));
+        }
+      });
+      let json: unknown;
+      let response: Awaited<ReturnType<FetchLike>>;
       try {
-        const response = await options.fetch(url, {
+        response = await options.fetch(url, {
           method: 'POST',
           headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
           body,
-          signal: AbortSignal.timeout(timeoutMs),
+          signal: AbortSignal.any([done.signal, timeout.signal]),
         });
-        const json: unknown = await response.json().catch(() => undefined);
-        if (!response.ok) {
-          const code = readErrorStatus(json);
-          throw new GeminiApiError({
-            httpStatusCode: response.status,
-            ...(code !== undefined ? { code } : {}),
-          });
-        }
+        json = await response.json().catch(() => undefined);
+      } finally {
+        finished.abort();
+      }
+      if (timeout.signal.aborted) {
+        throw timeout.signal.reason;
+      }
+      if (!response.ok) {
+        const code = readErrorStatus(json);
+        throw new GeminiApiError({
+          httpStatusCode: response.status,
+          ...(code !== undefined ? { code } : {}),
+        });
+      }
+      const extracted = parseExtractedWishJson(readAnswerText(json));
+      logger.info('gemini extraction succeeded', {
+        modelId,
+        attempt,
+        attemptsStarted: launched,
+        elapsedMs: now() - startedAt,
+        language: extracted.language,
+        detectedPiiCategories: extracted.detectedPiiCategories,
+        wishTextLength: extracted.wishText.length,
+      });
+      return extracted;
+    };
 
-        const extracted = parseExtractedWishJson(readAnswerText(json));
-        logger.info('gemini extraction succeeded', {
-          modelId,
-          attempt,
-          language: extracted.language,
-          detectedPiiCategories: extracted.detectedPiiCategories,
-          wishTextLength: extracted.wishText.length,
-        });
-        return extracted;
-      } catch (err: unknown) {
-        const willRetry = isRetryable(err) && attempt < maxAttempts;
+    const armHedge = (): void => {
+      hedgeTimerCancel?.abort();
+      hedgeTimer = undefined;
+      if (launched >= maxAttempts || remainingMs() - hedgeAfterMs < MIN_ATTEMPT_MS) return;
+      hedgeTimerCancel = new AbortController();
+      const signal = AbortSignal.any([done.signal, hedgeTimerCancel.signal]);
+      hedgeTimer = sleep(hedgeAfterMs, signal).then(() => HEDGE);
+    };
+
+    /** Starts one more request, if attempts and time are left. */
+    const launch = (reason: 'first' | 'hedge' | 'retry'): boolean => {
+      const timeLeft = remainingMs();
+      if (launched >= maxAttempts || timeLeft < MIN_ATTEMPT_MS) return false;
+      launched += 1;
+      const attempt = launched;
+      if (reason !== 'first') {
+        logger.info('gemini starting another request', { modelId, attempt, reason });
+      }
+      pending.set(
+        attempt,
+        runAttempt(attempt, Math.min(attemptTimeoutMs, timeLeft)).then(
+          (value): AttemptOutcome => ({ attempt, ok: true, value }),
+          (error: unknown): AttemptOutcome => ({ attempt, ok: false, error }),
+        ),
+      );
+      armHedge();
+      return true;
+    };
+
+    let lastError: unknown = new GeminiApiError({ code: 'ATTEMPTS_EXHAUSTED' });
+    try {
+      launch('first');
+      while (pending.size > 0) {
+        const racers: Array<Promise<AttemptOutcome | typeof HEDGE>> = [...pending.values()];
+        if (hedgeTimer) racers.push(hedgeTimer);
+        const next = await Promise.race(racers);
+        if (next === HEDGE) {
+          hedgeTimer = undefined;
+          launch('hedge');
+          continue;
+        }
+        pending.delete(next.attempt);
+        if (next.ok) return next.value;
+
+        lastError = next.error;
+        const retryable = isRetryable(next.error);
+        // With another request still running, wait for it rather than start a new one.
+        const willRetry =
+          retryable &&
+          pending.size === 0 &&
+          launched < maxAttempts &&
+          remainingMs() >= MIN_ATTEMPT_MS;
         logger.warn('gemini extraction attempt failed', {
           modelId,
-          attempt,
+          attempt: next.attempt,
           willRetry,
-          ...errorLogFields(err),
+          stillRunning: pending.size,
+          elapsedMs: now() - startedAt,
+          ...errorLogFields(next.error),
         });
-        if (!willRetry) {
-          throw err instanceof Error ? err : new GeminiApiError({ code: 'UNKNOWN' });
+        if (willRetry) {
+          await sleep(BASE_BACKOFF_MS * 2 ** (launched - 1), done.signal);
+          launch('retry');
         }
-        await sleep(BASE_BACKOFF_MS * 2 ** (attempt - 1));
       }
+    } finally {
+      done.abort();
     }
 
-    throw new GeminiApiError({ code: 'ATTEMPTS_EXHAUSTED' });
+    throw lastError instanceof Error ? lastError : new GeminiApiError({ code: 'UNKNOWN' });
   };
 }
 
