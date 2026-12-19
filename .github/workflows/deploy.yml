@@ -1,17 +1,16 @@
-# Deploys the web app to Amplify Hosting when frontend code reaches main.
-# AWS access uses GitHub OIDC: no stored keys. The role is limited to this repo's main branch
-# and to reading the stack outputs and deploying to one Amplify branch.
-# The backend and the rest of the stack are deployed with `pnpm run deploy` (see README).
-name: deploy-frontend
+# Deploys the dev stack (API, Lambdas, tables, buckets, queues, Cognito) and then the web app
+# to Amplify. It runs only after the `check` workflow succeeded on main, for that same commit.
+# AWS access uses GitHub OIDC, so no AWS keys are stored in GitHub. Each job has its own role,
+# limited to this repo's main branch.
+# Deploy settings (emails, region, Bedrock model) are kept in the SSM parameter
+# /wish-tree/dev/config, not in the repo.
+name: deploy
 
 on:
-  push:
+  workflow_run:
+    workflows: [check]
+    types: [completed]
     branches: [main]
-    paths:
-      - 'frontend/**'
-      - 'shared/**'
-      - 'pnpm-lock.yaml'
-      - '.github/workflows/deploy-frontend.yml'
   workflow_dispatch:
 
 permissions:
@@ -19,7 +18,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: deploy-frontend
+  group: deploy
   cancel-in-progress: false
 
 env:
@@ -27,15 +26,62 @@ env:
   STACK_NAME: WishTree-dev
   AMPLIFY_APP_ID: d2odpkg7ro7n0k
   AMPLIFY_BRANCH: main
-  DEPLOY_ROLE_ARN: arn:aws:iam::936274645053:role/wish-tree-github-deploy
+  CDK_DISABLE_VERSION_CHECK: 'true'
+  GO_VERSION: '1.26.4'
+  GOTOOLCHAIN: local
 
 jobs:
-  deploy:
+  infra:
+    name: deploy stack
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: backend/go.sum
+
+      - run: pnpm install --frozen-lockfile
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::936274645053:role/wish-tree-github-infra-deploy
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Load deploy settings
+        run: |
+          aws ssm get-parameter --name /wish-tree/dev/config --query Parameter.Value --output text > "$RUNNER_TEMP/config.env"
+          # KEY=value lines only. Values are not secrets, but keep them out of the log.
+          grep -E '^[A-Z_]+=' "$RUNNER_TEMP/config.env" | while IFS= read -r line; do
+            echo "::add-mask::${line#*=}"
+            echo "$line" >> "$GITHUB_ENV"
+          done
+
+      - name: Deploy stack
+        run: pnpm --filter @wish-tree/infra run deploy --require-approval never
+
+  frontend:
+    name: deploy web app
+    needs: infra
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
 
       - uses: pnpm/action-setup@v4
@@ -49,7 +95,7 @@ jobs:
 
       - uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ env.DEPLOY_ROLE_ARN }}
+          role-to-assume: arn:aws:iam::936274645053:role/wish-tree-github-deploy
           aws-region: ${{ env.AWS_REGION }}
 
       # The VITE_* values come from the deployed stack, so no config lives in the repo.
@@ -82,7 +128,7 @@ jobs:
             status=$(aws amplify get-job --app-id "$AMPLIFY_APP_ID" --branch-name "$AMPLIFY_BRANCH" --job-id "$jobId" --query job.summary.status --output text)
             echo "Amplify deployment: $status"
             [ "$status" = SUCCEED ] && exit 0
-            [ "$status" = FAILED ] || [ "$status" = CANCELLED ] && exit 1
+            { [ "$status" = FAILED ] || [ "$status" = CANCELLED ]; } && exit 1
             sleep 6
           done
           echo "Timed out waiting for Amplify" && exit 1

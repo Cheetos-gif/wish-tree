@@ -228,7 +228,9 @@ CI (`.github/workflows/check.yml`) runs on every pull request with Node from `.n
 
 ## Deploy
 
-One person deploys the shared dev stack; everyone else points their `.env` at it.
+**Automatic deploys.** A merge to `main` runs `check` again on the merge commit. When it passes, `.github/workflows/deploy.yml` deploys the stack (`cdk deploy`) and then the web app (Amplify). GitHub signs in to AWS with OIDC roles (`wish-tree-github-infra-deploy`, `wish-tree-github-deploy`), limited to the `main` branch. The deploy settings (emails, region, Bedrock model) are in the SSM parameter `/wish-tree/dev/config`, not in the repo. Every pull request runs `check` first. To make `main` safe, a repo admin should require a pull request and these checks in the branch protection rules: `check`, `workflow lint`, `native (ubuntu-latest)`, `native (macos-latest)`, `native (windows-latest)` and `offline stack smoke test (Compose)`.
+
+One person deploys the shared dev stack by hand the first time; everyone else points their `.env` at it.
 
 1. Configure credentials: `aws configure sso` (or `aws configure`), set `AWS_PROFILE` in `.env`.
 2. Fill the infra values in `.env` (all listed in `.env.example`):

@@ -3,8 +3,12 @@
 # No AWS credentials: nothing here can reach an AWS account.
 name: check
 
+# Runs on every pull request and again on every push to main, so a bad merge shows up at once.
+# deploy.yml starts only after this workflow succeeds on main.
 on:
   pull_request:
+  push:
+    branches: [main]
 
 permissions:
   contents: read
@@ -23,6 +27,19 @@ env:
   GOTOOLCHAIN: local
 
 jobs:
+  workflows:
+    name: workflow lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: actionlint
+        run: |
+          bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.7/scripts/download-actionlint.bash) 1.7.7
+          ./actionlint -color
+
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 25
