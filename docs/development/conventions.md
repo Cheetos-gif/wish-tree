@@ -30,7 +30,7 @@ Issues carry a severity label (`P0-blocker` to `P3-low`) and one `area:` label, 
 - **TypeScript:** strict mode. No `any`. No `dangerouslySetInnerHTML`.
 - **React:** one responsibility per component. Data through the typed API client in `frontend/src/api`. Routes are code-split and guarded by Cognito group.
 - **Accessibility:** every page has an axe test. Keep labels, focus order and 44px touch targets.
-- **Strings:** every user-visible string lives in `frontend/src/i18n/en.ts` and `hi.ts`. A missing Hindi key fails the build.
+- **Strings:** every user-visible string lives in `frontend/src/i18n/en.ts` and `hi.ts`. A missing Hindi key fails the build, and `src/i18n/parity.test.ts` fails if the two languages have different keys, a Hindi string drops or renames a `{{placeholder}}`, or any text is empty.
 - **Formatting:** `pnpm format`. Never hand-format.
 - **Diagrams:** no ASCII diagrams. Use Mermaid code blocks for flows, sequences and lifecycles, and SVG files in `docs/assets/` for the architecture and anything in the README. The SVG files use the web app's colours and fonts, with no scripts and no external links.
 
