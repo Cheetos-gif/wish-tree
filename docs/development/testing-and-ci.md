@@ -29,6 +29,7 @@ Checks (the root`pnpm-lock.yaml` is the only lockfile):
 - `pnpm test:go`: `gofmt`, `go vet`, `golangci-lint` (if installed) and `go test -race ./...` for `backend/`. Without a C compiler it fails and points to `make check`.
 - `pnpm check:generated`: fails if the generated API types are out of date with the spec. It generates into a temporary folder and never changes your checkout.
 - `pnpm test:contrast`: runs axe's colour-contrast rule in a real Chromium on every page of the web app, in English and Hindi, in normal and error states (about 2.5 minutes). It needs no AWS or Docker: it starts the app itself with a fake sign-in and fake API answers. Run it after any change to the colours in `tailwind.config.js` or to a component's text colours. It is not part of `pnpm check`, because it needs a browser; use `--lang=en` or `--only=board` to run less.
+- `pnpm test:lighthouse`: builds the web app, serves it on `127.0.0.1` with a fake API, and runs Lighthouse (mobile, slow network) in Chromium on the wish board, a wish and the sign-in page. It fails if a page scores below the thresholds at the top of `frontend/e2e/lighthouse.mjs` (performance, accessibility, best practices, SEO). Lighthouse no longer has a PWA category: the install and offline checks are `src/pwa/pwa.browser.test.ts`, which asks Chromium itself whether the app can be installed, then reloads it with no network. Not part of `pnpm check`, because it needs a browser; use `--only=sign-in` to run one page.
 - `pnpm --filter @wish-tree/infra synth:check`: synthesizes a `dev` and a `prod` stack with placeholder settings, no AWS account needed. Builds the Go binaries, runs cdk-nag (AwsSolutions) and fails on any unacknowledged finding or on a resource name the two stages would share.
 - `pnpm check`: build, lint, tests, tooling tests, Go checks and the generated-types check together.
 
@@ -41,6 +42,7 @@ Which check to run for which change:
 | Spec change                 | `pnpm gen:api` then `pnpm check`                |
 | Frontend only               | `pnpm --filter @wish-tree/frontend test`        |
 | Colour or text style change | `pnpm test:contrast`                            |
+| Page weight, fonts, startup | `pnpm test:lighthouse`                          |
 | Backend only                | `pnpm test:go`                                  |
 | Docs only                   | `pnpm exec prettier --check .`                  |
 
@@ -52,7 +54,7 @@ CI runs on every pull request, with Node from `.nvmrc` and Go 1.26.4, and has no
 | ----------------------- | --------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | `ci-lint`               | `lint`          | Always                                                                              | `pnpm lint`: ESLint and Prettier for the whole repo.                                                              |
 | `ci-backend`            | `backend`       | `backend/`, `openapi/`, `shared/`, the Go and API scripts, root tooling             | Go format, vet, lint and race tests (`pnpm test:go`), the generated-types check, the AI pipeline build and tests. |
-| `ci-frontend`           | `frontend`      | `frontend/`, `shared/`, `openapi/`, the bundle script, root tooling                 | Web app build, bundle check (`pnpm check:bundle`), unit and browser tests.                                        |
+| `ci-frontend`           | `frontend`      | `frontend/`, `shared/`, `openapi/`, the bundle script, root tooling                 | Web app build, bundle check (`pnpm check:bundle`), unit and browser tests. On pull requests, Lighthouse.          |
 | `ci-infra`              | `infra`         | `infra/`, `backend/`, `openapi/`, `amplify.yml`, the local table file, root tooling | CDK unit tests, offline synth with cdk-nag (`synth:check`).                                                       |
 | `ci-tooling`            | `tooling`       | `scripts/`, Go code, `shared/`, `openapi/`, root tooling                            | On Linux, macOS and Windows: tooling tests, TypeScript build, generated-types check, `go test`.                   |
 | `ci-local-stack`        | `local stack`   | The Docker files, `backend/`, `frontend/`, `shared/`, `openapi/`, the local scripts | `make doctor`, then `pnpm test:local` against an isolated Compose project.                                        |

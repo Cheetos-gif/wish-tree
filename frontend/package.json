@@ -36,6 +36,7 @@
     "autoprefixer": "^10.4.20",
     "axe-core": "^4.14.1",
     "jsdom": "^25.0.1",
+    "lighthouse": "^13.9.0",
     "playwright": "^1.66.0",
     "postcss": "^8.4.49",
     "sharp": "^0.35.6",

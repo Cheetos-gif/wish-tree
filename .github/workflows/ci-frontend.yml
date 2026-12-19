@@ -1,4 +1,4 @@
-# Web app: TypeScript build, production bundle check and unit and browser tests.
+# Web app: TypeScript build, production bundle check, unit and browser tests, and Lighthouse.
 # Runs only when the web app, the shared types, the API contract or the root tooling change.
 name: ci-frontend
 
@@ -67,10 +67,28 @@ jobs:
       - run: pnpm check:bundle
       - run: pnpm --filter @wish-tree/frontend test
 
+  # Lighthouse scores for a production build (thresholds in frontend/e2e/lighthouse.mjs).
+  # Pull requests only: a slow runner should not hold back a deploy after the merge.
+  lighthouse:
+    name: lighthouse
+    needs: changes
+    if: needs.changes.outputs.run == 'true' && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          chromium: 'true'
+      - run: pnpm --filter @wish-tree/shared build
+      - run: pnpm test:lighthouse
+
   # The one check to require in branch protection. A skipped area counts as passed.
   gate:
     name: frontend
-    needs: [changes, run]
+    needs: [changes, run, lighthouse]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
