@@ -23,6 +23,9 @@ export default {
         heading: ['"Fraunces Variable"', '"Noto Sans Devanagari Variable"', 'serif'],
         body: ['"Inter Variable"', '"Noto Sans Devanagari Variable"', 'system-ui', 'sans-serif'],
         wish: ['Caveat', '"Noto Sans Devanagari Variable"', 'cursive'],
+        // The "हिंदी" button on English pages: the phone's own Devanagari font, so an English
+        // page doesn't download the 120 kB web font for one word.
+        label: ['"Inter Variable"', 'system-ui', 'sans-serif'],
       },
       fontSize: {
         // Large by default: many NGO staff read on small phones.
