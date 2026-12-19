@@ -213,7 +213,7 @@ var errNoSession = errors.New("no valid local session")
 // serveOperation validates the request against the spec (security first, like the gateway's
 // authorizer), then calls the existing handler with an API Gateway proxy event.
 func (rt *router) serveOperation(route *routers.Route, fn operation) http.Handler {
-	_, hasWishID := pathParamNames(route.Path)["wishId"]
+	names := pathParamNames(route.Path)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, tooLarge, err := readBody(w, r)
 		if tooLarge {
@@ -225,8 +225,8 @@ func (rt *router) serveOperation(route *routers.Route, fn operation) http.Handle
 			return
 		}
 		pathParams := map[string]string{}
-		if hasWishID {
-			pathParams["wishId"] = r.PathValue("wishId")
+		for name := range names {
+			pathParams[name] = r.PathValue(name)
 		}
 
 		result := &authResult{}
