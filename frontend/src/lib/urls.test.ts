@@ -44,13 +44,46 @@ describe('safeNextPath', () => {
   it.each([
     ['/wishes/w1', '/wishes/w1'],
     ['/ngo?status=Open', '/ngo?status=Open'],
+    ['/wishes/w1#top', '/wishes/w1#top'],
+    // An encoded tab is just text in the path: it stays on this site.
+    ['/%09/evil.com', '/%09/evil.com'],
     ['//evil.com', null],
     ['/\\evil.com', null],
     ['https://evil.com', null],
     ['javascript:alert(1)', null],
     ['wishes', null],
     [null, null],
+    [undefined, null],
+    ['', null],
   ])('%s -> %s', (raw, want) => {
     expect(safeNextPath(raw)).toBe(want);
+  });
+
+  // Browsers drop tab, newline and carriage return from a URL, so "/\t/evil.com" is read as
+  // "//evil.com" and leaves the site.
+  it.each([
+    ['tab', '/\t/evil.com'],
+    ['newline', '/\n/evil.com'],
+    ['carriage return', '/\r/evil.com'],
+    ['tab after a slash', '//\tevil.com'],
+    ['NUL', '/\u0000/evil.com'],
+    ['unit separator', '/a\u001fb'],
+    ['DEL', '/a\u007fb'],
+  ])('rejects a %s', (_name, raw) => {
+    expect(safeNextPath(raw)).toBeNull();
+  });
+
+  it('rejects a path that the browser turns into another site', () => {
+    // "/./" is removed, leaving "//evil.com".
+    expect(safeNextPath('/.//evil.com')).toBeNull();
+  });
+
+  it('never returns a value that leaves this site', () => {
+    const here = window.location.origin;
+    for (const raw of ['/a', '/a/../b', '/a?next=//evil.com', '/#//evil.com']) {
+      const path = safeNextPath(raw);
+      expect(path).not.toBeNull();
+      expect(new URL(path as string, here).origin).toBe(here);
+    }
   });
 });
