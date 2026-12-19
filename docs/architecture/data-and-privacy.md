@@ -40,6 +40,7 @@ Every response is built field by field in `backend/internal/wish/view.go`.
 - **Original letters.** Only the owning NGO sees one, through `GET /ngo/wishes/{wishId}` while the wish is in review: a presigned GET link that lasts 5 minutes and is sent with `Cache-Control: no-store`. Turning a letter down deletes the original.
 - **Logs.** JSON logs with two-week retention. A redacting handler removes email addresses and fields such as names, letter text, addresses and tokens before anything is written. API access logs hold only request id, time, route, status and latency.
 - **Push notifications.** A notification goes through the browser maker's push service (Google, Mozilla, Apple or Microsoft), so it carries only a fixed line of text and a link into the app: no child's name, letter text, address or donor. The payload is encrypted for the browser, and the push service URL and keys are never returned by the API.
+- **Where it is processed.** In the stack's AWS region, Sydney on the current account, outside India. The dev stage holds sample data only. The optional Gemini fallback (issue #36) sends letter photos to Google, so it stays off for real data. See [where letters are processed](../operations/security.md#where-letters-are-processed).
 - **Each NGO sees only its own wishes.** Every NGO route checks the caller's `custom:ngoId` and answers `403` for another NGO's wish.
 
 ## Redaction
