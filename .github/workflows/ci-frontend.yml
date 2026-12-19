@@ -1,0 +1,80 @@
+# Web app: TypeScript build, production bundle check and unit and browser tests.
+# Runs only when the web app, the shared types, the API contract or the root tooling change.
+name: ci-frontend
+
+on:
+  pull_request:
+  workflow_call:
+    inputs:
+      force:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('ci-frontend-{0}', github.ref) || format('ci-frontend-call-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.changed.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+      - id: changed
+        uses: ./.github/actions/changed
+        with:
+          force: ${{ inputs.force }}
+          patterns: |
+            frontend/*
+            shared/*
+            openapi/*
+            scripts/check-bundle.mjs
+            scripts/process.mjs
+            eslint.config.mjs
+            package.json
+            pnpm-lock.yaml
+            pnpm-workspace.yaml
+            .nvmrc
+            tsconfig.base.json
+            .github/workflows/ci-frontend.yml
+            .github/actions/*
+
+  run:
+    name: build and test
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          chromium: 'true'
+      - run: pnpm --filter @wish-tree/shared build
+      - run: pnpm --filter @wish-tree/frontend build
+      # The production build must not contain the offline-only sign-in code.
+      - run: pnpm check:bundle
+      - run: pnpm --filter @wish-tree/frontend test
+
+  # The one check to require in branch protection. A skipped area counts as passed.
+  gate:
+    name: frontend
+    needs: [changes, run]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: |
+          echo "results: ${{ join(needs.*.result, ' ') }}"
+          [[ "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" == "false" ]]

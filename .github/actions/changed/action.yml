@@ -1,0 +1,72 @@
+name: changed
+description: >
+  Says whether a pull request or push touched any path that matches a pattern.
+  Patterns are shell globs where * also matches a slash (frontend/* is everything under frontend).
+  It answers true when it cannot tell (manual run, forced run, API error, huge diff),
+  so a check is never skipped by mistake.
+
+inputs:
+  patterns:
+    description: One glob per line. Blank lines and lines that start with # are ignored.
+    required: true
+  force:
+    description: Set to true to skip detection and answer true.
+    required: false
+    default: 'false'
+
+outputs:
+  run:
+    description: 'true when the job should run'
+    value: ${{ steps.detect.outputs.run }}
+
+runs:
+  using: composite
+  steps:
+    - id: detect
+      shell: bash
+      env:
+        PATTERNS: ${{ inputs.patterns }}
+        FORCE: ${{ inputs.force }}
+        GH_TOKEN: ${{ github.token }}
+        EVENT: ${{ github.event_name }}
+        REPO: ${{ github.repository }}
+        PR: ${{ github.event.pull_request.number }}
+        BEFORE: ${{ github.event.before }}
+        SHA: ${{ github.sha }}
+      run: |
+        set -uo pipefail
+        answer() { echo "run=$1" >> "$GITHUB_OUTPUT"; echo "changed: run=$1 ($2)"; exit 0; }
+
+        [ "$FORCE" = "true" ] && answer true "forced"
+
+        case "$EVENT" in
+          pull_request)
+            files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)') \
+              || answer true "could not list files"
+            ;;
+          push)
+            if [[ "$BEFORE" =~ ^0+$ ]]; then answer true "new branch"; fi
+            json=$(gh api "repos/$REPO/compare/$BEFORE...$SHA") || answer true "could not compare"
+            total=$(echo "$json" | jq '.files | length')
+            [ "$total" -ge 300 ] && answer true "300 files or more"
+            files=$(echo "$json" | jq -r '.files[] | .filename, (.previous_filename // empty)')
+            ;;
+          *)
+            answer true "event $EVENT"
+            ;;
+        esac
+
+        [ -z "$files" ] && answer false "no files"
+
+        while IFS= read -r pattern; do
+          pattern="${pattern#"${pattern%%[![:space:]]*}"}"
+          pattern="${pattern%"${pattern##*[![:space:]]}"}"
+          [ -z "$pattern" ] && continue
+          [[ "$pattern" == \#* ]] && continue
+          while IFS= read -r file; do
+            # shellcheck disable=SC2053
+            if [[ "$file" == $pattern ]]; then answer true "$file matches $pattern"; fi
+          done <<< "$files"
+        done <<< "$PATTERNS"
+
+        answer false "no match"

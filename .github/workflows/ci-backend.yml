@@ -1,0 +1,101 @@
+# Backend: Go checks (format, vet, lint, race tests), generated API types, and the TypeScript
+# AI pipeline. Runs only when backend code, the API contract or the shared types change.
+name: ci-backend
+
+on:
+  pull_request:
+  workflow_call:
+    inputs:
+      force:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('ci-backend-{0}', github.ref) || format('ci-backend-call-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Make sure the AWS SDK never picks up credentials or a profile.
+  AWS_CONFIG_FILE: /dev/null
+  AWS_SHARED_CREDENTIALS_FILE: /dev/null
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.changed.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+      - id: changed
+        uses: ./.github/actions/changed
+        with:
+          force: ${{ inputs.force }}
+          patterns: |
+            backend/*
+            openapi/*
+            shared/*
+            scripts/check-go.mjs
+            scripts/gen-api.mjs
+            scripts/process.mjs
+            package.json
+            pnpm-lock.yaml
+            pnpm-workspace.yaml
+            .nvmrc
+            tsconfig.base.json
+            .github/workflows/ci-backend.yml
+            .github/actions/*
+
+  go:
+    name: Go
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          go: 'true'
+      - name: Install golangci-lint
+        run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0
+      # gofmt, go vet, golangci-lint and go test -race
+      - run: pnpm test:go
+      - name: Generated API types are up to date
+        run: pnpm check:generated
+
+  pipeline:
+    name: AI pipeline (TypeScript)
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm --filter @wish-tree/shared build
+      - run: pnpm --filter @wish-tree/backend build
+      - run: pnpm --filter @wish-tree/backend test
+
+  # The one check to require in branch protection. A skipped area counts as passed.
+  gate:
+    name: backend
+    needs: [changes, go, pipeline]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: |
+          echo "results: ${{ join(needs.*.result, ' ') }}"
+          [[ "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" == "false" ]]

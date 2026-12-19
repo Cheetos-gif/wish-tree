@@ -1,21 +1,24 @@
-# Deploys the dev stack (API, Lambdas, tables, buckets, queues, Cognito) and then the web app
-# to Amplify. It runs only after the `check` workflow succeeded on main, for that same commit.
-# AWS access uses GitHub OIDC, so no AWS keys are stored in GitHub. Each job has its own role,
-# limited to this repo's main branch.
-# Deploy settings (emails, region, Bedrock model) are kept in the SSM parameter
-# /wish-tree/dev/config, not in the repo.
+# Deploys to the dev stage when code reaches main. Each part deploys only when its own files
+# changed, and only after the fast checks for that part pass on the merge commit:
+#   stack (API, Lambdas, tables, buckets, queues, Cognito)  <- infra/, backend/, openapi/
+#   web app (Amplify)                                        <- frontend/, shared/, infra/, openapi/
+# The pull request already ran the full checks (ci-*.yml). These reruns catch a bad merge.
+#
+# AWS access uses GitHub OIDC, so no AWS keys are stored in GitHub. Each deploy job has its own
+# role, limited to this repo's main branch. Deploy settings (emails, region, Bedrock model)
+# are kept in the SSM parameter /wish-tree/dev/config, not in the repo.
+#
+# Run it by hand (workflow_dispatch) to redeploy everything, for example after a failed deploy:
+# an automatic run looks only at the files of the last push.
 name: deploy
 
 on:
-  workflow_run:
-    workflows: [check]
-    types: [completed]
+  push:
     branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
-  id-token: write
 
 concurrency:
   group: deploy
@@ -27,34 +30,94 @@ env:
   AMPLIFY_APP_ID: d2odpkg7ro7n0k
   AMPLIFY_BRANCH: main
   CDK_DISABLE_VERSION_CHECK: 'true'
-  GO_VERSION: '1.26.4'
-  GOTOOLCHAIN: local
 
 jobs:
-  infra:
-    name: deploy stack
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+  changes:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      stack: ${{ steps.stack.outputs.run }}
+      web: ${{ steps.web.outputs.run }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github
+      - id: stack
+        uses: ./.github/actions/changed
+        with:
+          patterns: |
+            infra/*
+            backend/*
+            openapi/*
+            amplify.yml
+            package.json
+            pnpm-lock.yaml
+            pnpm-workspace.yaml
+            .github/workflows/deploy.yml
+      - id: web
+        uses: ./.github/actions/changed
+        with:
+          patterns: |
+            frontend/*
+            shared/*
+            infra/*
+            openapi/*
+            package.json
+            pnpm-lock.yaml
+            .github/workflows/deploy.yml
+
+  verify-backend:
+    needs: changes
+    if: needs.changes.outputs.stack == 'true'
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/ci-backend.yml
+    with:
+      force: true
+
+  verify-infra:
+    needs: changes
+    if: needs.changes.outputs.stack == 'true'
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/ci-infra.yml
+    with:
+      force: true
+
+  verify-frontend:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/ci-frontend.yml
+    with:
+      force: true
+
+  deploy-stack:
+    name: deploy stack
+    needs: [changes, verify-backend, verify-infra]
+    if: >-
+      !cancelled() && needs.changes.outputs.stack == 'true' &&
+      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
           persist-credentials: false
 
-      - uses: pnpm/action-setup@v4
-
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/setup
         with:
-          node-version-file: .nvmrc
-          cache: pnpm
-
-      - uses: actions/setup-go@v5
-        with:
-          go-version: ${{ env.GO_VERSION }}
-          cache-dependency-path: backend/go.sum
-
-      - run: pnpm install --frozen-lockfile
+          go: 'true'
 
       - uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -73,25 +136,23 @@ jobs:
       - name: Deploy stack
         run: pnpm --filter @wish-tree/infra run deploy --require-approval never
 
-  frontend:
+  deploy-web:
     name: deploy web app
-    needs: infra
+    needs: [changes, verify-frontend, deploy-stack]
+    if: >-
+      !cancelled() && needs.changes.outputs.web == 'true' &&
+      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
 
-      - uses: pnpm/action-setup@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-
-      - run: pnpm install --frozen-lockfile
+      - uses: ./.github/actions/setup
 
       - uses: aws-actions/configure-aws-credentials@v4
         with:
