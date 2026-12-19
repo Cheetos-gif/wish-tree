@@ -32,7 +32,7 @@ import { GoFunction } from '@aws-cdk/aws-lambda-go-alpha';
 import type { Construct } from 'constructs';
 import { buildApiDefinition } from './api-definition';
 import { bedrockModelArns, inferenceProfileModel } from './config';
-import { appSecurityHeaders } from './security-headers';
+import { SPA_REWRITE_SOURCE, appSecurityHeaders } from './security-headers';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const BACKEND_DIR = path.join(ROOT_DIR, 'backend');
@@ -707,8 +707,7 @@ export class WishTreeStack extends Stack {
       customRules: [
         // SPA fallback for React Router
         {
-          source:
-            '</^[^.]+$|\\.(?!(css|gif|ico|jpg|js|png|txt|svg|woff|woff2|ttf|map|json|webp)$)([^.]+$)/>',
+          source: SPA_REWRITE_SOURCE,
           target: '/index.html',
           status: '200',
         },
