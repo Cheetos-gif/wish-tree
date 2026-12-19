@@ -248,6 +248,7 @@ func (s *Service) Claim(ctx context.Context, wishID string, donor DonorIdentity)
 			GiftIdea:   deref(w.GiftIdea),
 			NGOName:    ngo.Name,
 			NGOAddress: ngo.Address,
+			ImageURL:   deref(w.RedactedImageURL),
 		}))
 	}
 	return result, nil

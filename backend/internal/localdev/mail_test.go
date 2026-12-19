@@ -23,11 +23,11 @@ func TestMailpitMailer(t *testing.T) {
 	}))
 	defer srv.Close()
 	m := mailpitMailer{endpoint: srv.URL, client: srv.Client()}
-	msg := mail.Message{To: "donor@local.test", Subject: "Subject", Text: "Body"}
+	msg := mail.Message{To: "donor@local.test", Subject: "Subject", Text: "Body", HTML: "<p>Body</p>"}
 	if err := m.Send(context.Background(), msg); err != nil {
 		t.Fatal(err)
 	}
-	if got.From.Email != "wish-tree@local.test" || len(got.To) != 1 || got.To[0].Email != "donor@local.test" || got.Subject != "Subject" || got.Text != "Body" {
+	if got.From.Email != "wish-tree@local.test" || len(got.To) != 1 || got.To[0].Email != "donor@local.test" || got.Subject != "Subject" || got.Text != "Body" || got.HTML != "<p>Body</p>" {
 		t.Errorf("sent %+v", got)
 	}
 }

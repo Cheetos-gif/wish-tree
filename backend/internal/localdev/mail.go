@@ -33,6 +33,7 @@ type mailpitSend struct {
 	To      []mailpitAddress `json:"To"`
 	Subject string           `json:"Subject"`
 	Text    string           `json:"Text"`
+	HTML    string           `json:"HTML,omitempty"`
 }
 
 // Send delivers m to Mailpit. A non-2xx answer is an error that names only the status, so
@@ -49,6 +50,7 @@ func (m mailpitMailer) Send(ctx context.Context, msg mail.Message) error {
 		To:      []mailpitAddress{{Email: msg.To}},
 		Subject: msg.Subject,
 		Text:    msg.Text,
+		HTML:    msg.HTML,
 	})
 	if err != nil {
 		return fmt.Errorf("encode local email: %w", err)
