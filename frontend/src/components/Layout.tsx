@@ -1,6 +1,6 @@
 import { Suspense } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { Link, matchPath, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
 import LanguageSwitch from './LanguageSwitch';
 import { Loading } from './States';
@@ -9,6 +9,33 @@ const navClass = ({ isActive }: { isActive: boolean }) =>
   `inline-flex min-h-tap items-center whitespace-nowrap rounded-xl px-3 font-semibold ${
     isActive ? 'bg-pine-50 text-pine-800 underline underline-offset-4' : 'text-ink hover:bg-pine-50'
   }`;
+
+/**
+ * One main-navigation tab. It is current on its own page and on the pages that belong to it
+ * (a wish's page belongs to "Wishes"), and says so to screen readers with aria-current.
+ */
+function NavTab({
+  to,
+  paths = [to],
+  children,
+}: {
+  to: string;
+  /** Route patterns, matched whole, for which this tab is current. */
+  paths?: string[];
+  children: string;
+}) {
+  const { pathname } = useLocation();
+  const current = paths.some((path) => matchPath(path, pathname));
+  return (
+    <Link
+      to={to}
+      aria-current={current ? 'page' : undefined}
+      className={navClass({ isActive: current })}
+    >
+      {children}
+    </Link>
+  );
+}
 
 export default function Layout() {
   const { t } = useTranslation();
@@ -43,9 +70,14 @@ export default function Layout() {
               {t('nav.signOut')}
             </button>
           ) : (
-            <Link to="/sign-in" className="btn-quiet">
+            <NavLink
+              to="/sign-in"
+              className={({ isActive }) =>
+                isActive ? 'btn-quiet bg-pine-50 text-pine-800' : 'btn-quiet'
+              }
+            >
               {t('nav.signIn')}
-            </Link>
+            </NavLink>
           )}
         </div>
         <nav
@@ -54,38 +86,35 @@ export default function Layout() {
         >
           <ul className="flex gap-1">
             <li>
-              <NavLink to="/" end className={navClass}>
+              <NavTab to="/" paths={['/', '/wishes/:wishId']}>
                 {t('nav.board')}
-              </NavLink>
+              </NavTab>
             </li>
             {hasGroup('donor') && (
               <li>
-                <NavLink to="/my-wishes" className={navClass}>
+                <NavTab
+                  to="/my-wishes"
+                  paths={['/my-wishes', '/wishes/:wishId/claimed', '/wishes/:wishId/status']}
+                >
                   {t('nav.myWishes')}
-                </NavLink>
+                </NavTab>
               </li>
             )}
             {hasGroup('ngo') && (
               <>
                 <li>
-                  <NavLink to="/ngo" end className={navClass}>
-                    {t('nav.dashboard')}
-                  </NavLink>
+                  <NavTab to="/ngo">{t('nav.dashboard')}</NavTab>
                 </li>
                 <li>
-                  <NavLink to="/ngo/upload" className={navClass}>
-                    {t('nav.upload')}
-                  </NavLink>
+                  <NavTab to="/ngo/upload">{t('nav.upload')}</NavTab>
                 </li>
                 <li>
-                  <NavLink to="/ngo/wishes" className={navClass}>
+                  <NavTab to="/ngo/wishes" paths={['/ngo/wishes/*']}>
                     {t('nav.letters')}
-                  </NavLink>
+                  </NavTab>
                 </li>
                 <li>
-                  <NavLink to="/ngo/profile" className={navClass}>
-                    {t('nav.profile')}
-                  </NavLink>
+                  <NavTab to="/ngo/profile">{t('nav.profile')}</NavTab>
                 </li>
               </>
             )}
