@@ -6,8 +6,17 @@ import type { Group } from '../auth/types';
 import PageTitle from './PageTitle';
 import { Loading } from './States';
 
-/** Shows children only to signed-in users in `group`. The API checks the group again. */
-export default function RequireGroup({ group, children }: { group: Group; children: ReactNode }) {
+/**
+ * Shows children only to signed-in users in `group` (or in any of several groups). The API
+ * checks the group again.
+ */
+export default function RequireGroup({
+  group,
+  children,
+}: {
+  group: Group | readonly Group[];
+  children: ReactNode;
+}) {
   const { status, hasGroup } = useAuth();
   const location = useLocation();
   const { t } = useTranslation();
@@ -17,7 +26,8 @@ export default function RequireGroup({ group, children }: { group: Group; childr
     const next = encodeURIComponent(location.pathname + location.search);
     return <Navigate to={`/sign-in?next=${next}`} replace />;
   }
-  if (!hasGroup(group)) {
+  const groups: readonly Group[] = typeof group === 'string' ? [group] : group;
+  if (!groups.some(hasGroup)) {
     const title = group === 'ngo' ? t('access.ngoTitle') : t('access.donorTitle');
     return (
       <section className="space-y-4">

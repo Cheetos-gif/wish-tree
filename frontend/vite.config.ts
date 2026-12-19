@@ -1,5 +1,6 @@
 import { defineConfig, type ProxyOptions } from 'vite';
 import react from '@vitejs/plugin-react';
+import { serviceWorker } from './vite.sw';
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
@@ -64,7 +65,7 @@ export default defineConfig(({ command, mode }) => {
   };
 
   return {
-    plugins: [react()],
+    plugins: [react(), serviceWorker()],
     // Offline mode must not read the root .env (a deployed stack's settings).
     envDir: local ? '../docker/local' : '..',
     define: {
@@ -73,6 +74,9 @@ export default defineConfig(({ command, mode }) => {
       __LOCAL_DEV__: JSON.stringify(local),
       __LOCAL_WEB_ORIGIN__: JSON.stringify(webOrigin),
       __LOCAL_S3_PUBLIC_ENDPOINT__: JSON.stringify(s3Public),
+      // The dev servers register the service worker only when asked (it can hold on to old
+      // files while you work). Builds always do.
+      __SW_IN_DEV__: JSON.stringify(command === 'serve' && env.LOCAL_SERVICE_WORKER === '1'),
     },
     build: { sourcemap: false },
     server: local
