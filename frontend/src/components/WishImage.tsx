@@ -26,7 +26,7 @@ export default function WishImage({
       <div
         className={`flex items-center justify-center bg-marigold-50 p-4 text-center text-ink-soft ${className}`}
       >
-        <span className="font-wish text-2xl">{t('wish.noImage')}</span>
+        <span className="font-wish text-[22px] leading-[30px]">{t('wish.noImage')}</span>
       </div>
     );
   }

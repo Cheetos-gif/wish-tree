@@ -126,7 +126,7 @@ export default function NgoManageWish() {
         />
         <div className="space-y-2">
           <StatusBadge status={wish.status} />
-          <p className="font-wish text-3xl leading-snug">{wish.wishText}</p>
+          <p className="font-wish text-[30px] font-bold leading-[38px]">{wish.wishText}</p>
           <p className="text-ink-soft">
             {[wish.city, wish.giftIdea, price].filter(Boolean).join(' · ')}
           </p>

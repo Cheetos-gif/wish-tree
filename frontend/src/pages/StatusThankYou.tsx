@@ -32,7 +32,7 @@ export default function StatusThankYou() {
         <ArrowLeft size={20} weight="duotone" aria-hidden="true" /> {t('nav.myWishes')}
       </Link>
       <PageTitle title={title}>{title}</PageTitle>
-      <p className="font-wish text-3xl leading-snug">{wish.wishText}</p>
+      <p className="font-wish text-[30px] font-bold leading-[38px]">{wish.wishText}</p>
 
       <section className="card">
         <ProgressSteps

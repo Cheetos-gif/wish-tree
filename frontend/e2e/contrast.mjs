@@ -637,7 +637,8 @@ async function runCase(browser, base, T, c, lang) {
     const settled = () =>
       p.waitForFunction(
         () =>
-          !document.querySelector('main [role=status] .animate-spin') &&
+          // The class is `motion-safe:animate-spin`, so match on a part of the name.
+          !document.querySelector('main [role=status] [class*="animate-spin"]') &&
           document.querySelector('main').innerText.trim().length > 0,
         null,
         { timeout: 20_000 },

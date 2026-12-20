@@ -38,17 +38,25 @@ How it is built:
 
 ## Look and feel
 
-The colours and fonts live in `frontend/tailwind.config.js` and `frontend/src/index.css`. The art in this documentation uses the same values.
+The look is "holiday post": airmail stripes, postcards, stamps and a handwritten wish. The colours and fonts live in `frontend/tailwind.config.js` and `frontend/src/index.css`. The diagrams in `docs/assets` and the email layout still use the earlier palette.
 
-| Name     | Colour    | Use                                                         |
-| -------- | --------- | ----------------------------------------------------------- |
-| paper    | `#FBF4E8` | Page background                                             |
-| card     | `#FFFDF8` | Cards and the header                                        |
-| berry    | `#E04F5F` | Decoration only. Text and buttons use `#B8303F` / `#A62B39` |
-| marigold | `#F2A516` | Open wishes, highlights. Text uses `#8A5A00`                |
-| pine     | `#1F6B5A` | The logo, links, focus ring, delivered wishes               |
-| ink      | `#2B2733` | Text. Secondary text uses `#5C5766`                         |
+| Name     | Colour    | Use                                                                                   |
+| -------- | --------- | ------------------------------------------------------------------------------------- |
+| paper    | `#F6EFE3` | Page background (also the manifest and `theme-color`)                                 |
+| card     | `#FFFDF8` | Cards and postcards                                                                   |
+| sunken   | `#EFE6D6` | Inputs, empty boxes, the "waiting for review" badge                                   |
+| line     | `#E3D6C2` | Borders, dividers, ruled lines                                                        |
+| berry    | `#D9564A` | Decoration only. Text and buttons use `berry-700` `#C0392F` / `berry-800` `#9E2E25`   |
+| marigold | `#E9A93B` | Decoration only. Text uses `marigold-700` `#7A5200`                                   |
+| pine     | `#2F5D46` | Links, focus ring, the banner, delivered wishes. Page titles use `pine-800` `#22463A` |
+| sky      | `#8EC5E8` | Decoration only. Text uses `sky-800` `#22496B` (gift received)                        |
+| stamp    | `#F6D3D3` | Stamp background                                                                      |
+| ink      | `#2A2622` | Text. Secondary text uses `ink-soft` `#5E564E`                                        |
 
-Fonts: Fraunces for headings, Inter for body text, Caveat for the wish text on cards, and Noto Sans Devanagari for Hindi.
+`ink-muted` (`#8A8178`) is defined but not used for any text: it is 3.1 to 3.8:1 on the page colours, under the 4.5:1 that WCAG AA needs. Placeholders and the "rejected" badge use `ink-soft`.
+
+Fonts: Fraunces for headings and page titles, Inter for body text, Kalam for the wish (it has Devanagari, so a Hindi wish is handwritten too), Courier Prime for stamps and postmarks (English words and numbers only, Hindi falls back to Inter), and Noto Sans Devanagari for Hindi. Icons are Phosphor duotone.
+
+The postcard pieces are shared: `.stamp`, `.postmark` (`Postmark.tsx`), `.ruled` (faint lines under handwriting), `.airmail` (the stripe), `RibbonBow.tsx` (a claimed wish) and `Mascot.tsx`. The mascot and the sparkles are in `frontend/src/assets/brand`; `mascot-peek.svg` has no stripe, the stripe is CSS so it can run the full width. `.watermark` puts two faint stars behind donor pages. The contrast audit hides the stars and the ruled lines, which axe cannot see through (reasons in `frontend/e2e/contrast.mjs`).
 
 **Next:** [the API](api.md)
