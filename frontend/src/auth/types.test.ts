@@ -48,12 +48,39 @@ describe('authErrorKind', () => {
   it.each([
     [{ code: 'NotAuthorizedException' }, 'wrongPassword'],
     [{ name: 'UserNotConfirmedException' }, 'notConfirmed'],
-    [{ code: 'UsernameExistsException' }, 'userExists'],
     [{ code: 'CodeMismatchException' }, 'badCode'],
     [{ code: 'LimitExceededException' }, 'tooMany'],
     [new Error('boom'), 'generic'],
     [null, 'generic'],
-  ])('%o -> %s', (err, want) => {
-    expect(authErrorKind(err)).toBe(want);
+  ])('signIn: %o -> %s', (err, want) => {
+    expect(authErrorKind(err, 'signIn')).toBe(want);
+  });
+
+  it.each([
+    ['signUp', { code: 'UsernameExistsException' }, 'userExists'],
+    ['signUp', { code: 'InvalidPasswordException' }, 'badPassword'],
+    ['signUp', { code: 'InvalidParameterException' }, 'badPassword'],
+    ['completeNewPassword', { code: 'InvalidPasswordException' }, 'badPassword'],
+    ['confirmPassword', { code: 'InvalidParameterException' }, 'badPassword'],
+    ['confirmPassword', { code: 'CodeMismatchException' }, 'badCode'],
+    ['confirmPassword', { code: 'ExpiredCodeException' }, 'expiredCode'],
+  ] as const)('%s: %o -> %s (a step that sets a password)', (action, err, want) => {
+    expect(authErrorKind(err, action)).toBe(want);
+  });
+
+  it.each([
+    // An account with no verified email: the step sends no password.
+    ['forgotPassword', { code: 'InvalidParameterException' }, 'codeNotSent'],
+    ['forgotPassword', { name: 'InvalidParameterException' }, 'codeNotSent'],
+    ['forgotPassword', { code: 'NotAuthorizedException' }, 'codeNotSent'],
+    ['forgotPassword', { code: 'UserNotFoundException' }, 'codeNotSent'],
+    ['forgotPassword', { code: 'LimitExceededException' }, 'tooMany'],
+    ['resendCode', { code: 'InvalidParameterException' }, 'codeNotSent'],
+    ['confirmSignUp', { code: 'NotAuthorizedException' }, 'generic'],
+    ['confirmSignUp', { code: 'CodeMismatchException' }, 'badCode'],
+    ['sendMfaCode', { code: 'InvalidParameterException' }, 'generic'],
+    ['signIn', { code: 'InvalidParameterException' }, 'generic'],
+  ] as const)('%s: %o -> %s (no password message)', (action, err, want) => {
+    expect(authErrorKind(err, action)).toBe(want);
   });
 });
