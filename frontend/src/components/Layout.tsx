@@ -114,7 +114,7 @@ export default function Layout() {
           <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-3 px-5 py-2 sm:px-6">
             <Link
               to="/"
-              className="mr-auto inline-flex min-h-tap items-center font-heading text-[15px] font-normal text-ink sm:text-lg"
+              className="mr-auto inline-flex min-h-tap min-w-tap items-center font-heading text-[15px] font-normal text-ink sm:text-lg"
             >
               {t('common.appName')}
             </Link>
