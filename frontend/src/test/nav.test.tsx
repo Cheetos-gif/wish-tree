@@ -3,11 +3,15 @@ import { describe, expect, it } from 'vitest';
 import { makeSession, renderApp } from './render';
 
 /** The names of the main-navigation links that tell assistive technology "you are here". */
-const currentTabs = () =>
-  within(screen.getByRole('navigation', { name: 'Main' }))
+const mainNav = () => screen.queryByRole('navigation', { name: 'Main' });
+const currentTabs = () => {
+  const nav = mainNav();
+  if (!nav) return [];
+  return within(nav)
     .getAllByRole('link')
     .filter((link) => link.getAttribute('aria-current') === 'page')
     .map((link) => link.textContent);
+};
 
 describe('the current page in the main navigation', () => {
   it.each([
@@ -18,7 +22,7 @@ describe('the current page in the main navigation', () => {
     ['/wishes/w1/status', 'My wishes'],
   ])('a donor on %s is on the "%s" tab, and only that tab', async (path, tab) => {
     renderApp(path, { session: makeSession('donor') });
-    await within(screen.getByRole('navigation', { name: 'Main' })).findByRole('link', {
+    await within(await screen.findByRole('navigation', { name: 'Main' })).findByRole('link', {
       name: 'My wishes',
     });
     expect(currentTabs()).toEqual([tab]);
@@ -33,10 +37,15 @@ describe('the current page in the main navigation', () => {
     ['/ngo/profile', 'NGO profile'],
   ])('NGO staff on %s are on the "%s" tab, and only that tab', async (path, tab) => {
     renderApp(path, { session: makeSession('ngo') });
-    await within(screen.getByRole('navigation', { name: 'Main' })).findByRole('link', {
+    await within(await screen.findByRole('navigation', { name: 'Main' })).findByRole('link', {
       name: 'Dashboard',
     });
     expect(currentTabs()).toEqual([tab]);
+  });
+
+  it('has no main navigation for a visitor: the logo already leads to the wishes', () => {
+    renderApp('/');
+    expect(mainNav()).toBeNull();
   });
 
   it('marks the Sign in link as current on the sign-in page, and no tab', () => {
@@ -45,8 +54,9 @@ describe('the current page in the main navigation', () => {
     expect(currentTabs()).toEqual([]);
   });
 
-  it('marks no tab on a page that is in none of them', () => {
+  it('marks no tab on a page that is in none of them', async () => {
     renderApp('/no-such-page', { session: makeSession('donor') });
+    await screen.findByRole('navigation', { name: 'Main' });
     expect(currentTabs()).toEqual([]);
   });
 

@@ -4,7 +4,7 @@ import type { FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
 import { useWishBoard, type BoardFilters } from '../api/hooks';
-import sparkles from '../assets/brand/sparkles.png';
+import { HeroDecor } from '../components/Decor';
 import { TextField } from '../components/Field';
 import Mascot from '../components/Mascot';
 import PageTitle from '../components/PageTitle';
@@ -50,78 +50,76 @@ export default function WishBoard() {
 
   return (
     <section className="watermark space-y-6">
-      <Mascot className="-mx-5 -mt-6 sm:-mx-6 sm:-mt-8" />
-      <div className="space-y-3">
-        <div className="max-w-[240px] sm:max-w-none">
-          <PageTitle title={t('board.title')}>{t('board.title')}</PageTitle>
+      <div className="grid items-center gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:gap-12">
+        <Mascot className="-mx-5 -mt-6 sm:-mx-6 sm:-mt-8 lg:mx-0 lg:-mb-6 lg:mt-0" />
+        <div className="relative isolate space-y-3">
+          <HeroDecor />
+          <div className="max-w-[240px] sm:max-w-none lg:[&_h1]:text-[44px]">
+            <PageTitle title={t('board.title')}>{t('board.title')}</PageTitle>
+          </div>
+          <p className="max-w-prose lg:text-lg">{t('board.intro')}</p>
+          <p className="flex items-center gap-1.5 text-[13px] font-semibold text-ink-soft">
+            <LockSimple size={16} weight="duotone" aria-hidden="true" /> {t('common.privacyNote')}
+          </p>
         </div>
-        <p className="max-w-prose">{t('board.intro')}</p>
-        <p className="flex items-center gap-1.5 text-[13px] font-semibold text-ink-soft">
-          <LockSimple size={16} weight="duotone" aria-hidden="true" /> {t('common.privacyNote')}
-        </p>
       </div>
 
-      <form
-        onSubmit={apply}
-        className="space-y-4 rounded-xl border border-dashed border-marigold bg-marigold-50 p-3"
-        aria-label={t('board.filters')}
-        role="search"
-      >
-        <div className="grid gap-4 sm:grid-cols-2">
-          <TextField
-            label={t('board.city')}
-            hint={t('board.cityHint')}
-            value={cityInput}
-            onChange={(e) => setCityInput(e.target.value)}
-            autoComplete="address-level2"
-            maxLength={100}
-          />
-          <fieldset>
-            <legend className="field-label">{t('board.price')}</legend>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {(Object.keys(PRICE_BANDS) as Band[]).map((b) => (
-                <label
-                  key={b}
-                  className={`inline-flex min-h-tap cursor-pointer items-center rounded-full border px-4 font-semibold has-[:focus-visible]:outline has-[:focus-visible]:outline-[3px] has-[:focus-visible]:outline-pine ${
-                    bandInput === b ? 'border-ink bg-ink text-paper' : 'border-line bg-card'
-                  }`}
-                >
-                  <input
-                    type="radio"
-                    name="price"
-                    value={b}
-                    checked={bandInput === b}
-                    onChange={() => setBandInput(b)}
-                    className="sr-only"
-                  />
-                  {b === 'any' ? t('board.anyPrice') : t(`board.${b}`)}
-                </label>
-              ))}
-            </div>
-          </fieldset>
-        </div>
-        <div className="flex flex-wrap gap-3">
-          <button type="submit" className="btn-primary">
-            {t('board.apply')}
-          </button>
-          {filtered && (
-            <button type="button" className="btn-quiet" onClick={clear}>
-              {t('board.clear')}
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+        <form
+          onSubmit={apply}
+          className="space-y-4 rounded-xl border border-dashed border-marigold bg-marigold-50 p-3"
+          aria-label={t('board.filters')}
+          role="search"
+        >
+          <div className="grid gap-4 sm:grid-cols-2">
+            <TextField
+              label={t('board.city')}
+              hint={t('board.cityHint')}
+              value={cityInput}
+              onChange={(e) => setCityInput(e.target.value)}
+              autoComplete="address-level2"
+              maxLength={100}
+            />
+            <fieldset>
+              <legend className="field-label">{t('board.price')}</legend>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {(Object.keys(PRICE_BANDS) as Band[]).map((b) => (
+                  <label
+                    key={b}
+                    className={`inline-flex min-h-tap cursor-pointer items-center rounded-full border px-4 font-semibold has-[:focus-visible]:outline has-[:focus-visible]:outline-[3px] has-[:focus-visible]:outline-pine ${
+                      bandInput === b ? 'border-ink bg-ink text-paper' : 'border-line bg-card'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="price"
+                      value={b}
+                      checked={bandInput === b}
+                      onChange={() => setBandInput(b)}
+                      className="sr-only"
+                    />
+                    {b === 'any' ? t('board.anyPrice') : t(`board.${b}`)}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          </div>
+          <div className="flex flex-wrap gap-3">
+            <button type="submit" className="btn-primary">
+              {t('board.apply')}
             </button>
-          )}
-        </div>
-      </form>
+            {filtered && (
+              <button type="button" className="btn-quiet" onClick={clear}>
+                {t('board.clear')}
+              </button>
+            )}
+          </div>
+        </form>
 
-      <div className="relative min-h-[120px] overflow-hidden rounded-xl bg-pine py-5 pl-24 pr-5 text-white">
-        <img
-          src={sparkles}
-          alt=""
-          width={228}
-          height={208}
-          className="absolute left-2 top-1 w-20"
-        />
-        <p className="font-heading text-lg font-semibold">{t('board.bannerTitle')}</p>
-        <p className="mt-1 text-sm text-pine-50">{t('board.bannerText')}</p>
+        <div className="flex flex-col justify-center rounded-xl bg-pine px-5 py-6 text-center text-white sm:py-8">
+          <p className="font-heading text-lg font-semibold">{t('board.bannerTitle')}</p>
+          <p className="mx-auto mt-1 max-w-prose text-sm text-pine-50">{t('board.bannerText')}</p>
+        </div>
       </div>
 
       <section aria-labelledby="results-title" className="space-y-4">

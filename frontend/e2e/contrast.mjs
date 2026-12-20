@@ -586,7 +586,7 @@ async function audit(p) {
   // reason: the wish text is ink, 14.8:1 on the card and 10.5:1 on a line.
   await p.addStyleTag({
     content:
-      '.watermark::before { display: none !important; } .ruled { background-image: none !important; }',
+      '.watermark::before, .decor { display: none !important; } .ruled { background-image: none !important; }',
   });
   await p.addScriptTag({ path: AXE });
   return p.evaluate(async () => {

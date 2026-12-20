@@ -12,7 +12,7 @@ export default function UpdateBanner() {
       role="status"
       className="border-t border-marigold-700/30 bg-marigold-50 px-4 py-3 text-ink"
     >
-      <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-3">
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-3">
         <p className="mr-auto">{t('pwa.updateText')}</p>
         <button type="button" className="btn-secondary" onClick={applyUpdate}>
           {t('pwa.updateButton')}
