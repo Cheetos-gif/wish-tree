@@ -14,6 +14,10 @@
   h3 {
     @apply font-heading text-ink;
   }
+  /* The page title: Fraunces semibold, 24px on phones and 32px from sm, in dark pine. */
+  h1 {
+    @apply text-2xl font-semibold text-pine-800 sm:text-[32px] sm:leading-tight;
+  }
   /* A visible focus ring everywhere, for keyboard users. */
   :focus-visible {
     @apply outline outline-[3px] outline-offset-2 outline-pine;
@@ -53,12 +57,12 @@
     @apply mt-1 block text-sm text-ink-soft;
   }
   .field-input {
-    @apply mt-2 block min-h-tap w-full rounded-xl border-2 border-ink/30 bg-card px-4 py-2 text-base text-ink placeholder:text-ink-soft focus:border-pine;
+    @apply mt-2 block min-h-tap w-full rounded-xl border border-line bg-sunken px-4 py-2 text-base text-ink placeholder:text-ink-soft focus:border-pine;
   }
   .field-error {
     @apply mt-1 block text-sm font-semibold text-berry-700;
   }
   .card {
-    @apply rounded-2xl border border-ink/10 bg-card p-5 shadow-sm;
+    @apply rounded-2xl border border-line bg-card p-5;
   }
 }
