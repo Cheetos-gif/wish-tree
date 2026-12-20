@@ -35,20 +35,23 @@
 }
 
 @layer components {
+  /* One pill shape, as the nav tabs and filter chips. Colour, shadow and a 1px press move over
+     150ms; reduced motion shortens all of it (see the media query above). */
   .btn {
-    @apply inline-flex min-h-tap items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-base font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60;
+    @apply inline-flex min-h-tap items-center justify-center gap-2 rounded-full px-6 py-2.5 text-base font-semibold transition-[background-color,color,box-shadow,transform] duration-150 ease-out active:translate-y-px disabled:cursor-not-allowed disabled:opacity-60 disabled:shadow-none;
   }
   .btn-primary {
-    @apply btn bg-berry-700 text-white hover:bg-berry-800;
+    @apply btn bg-berry-700 text-white shadow-sm enabled:hover:bg-berry-800 enabled:hover:shadow-md;
   }
   .btn-secondary {
-    @apply btn border-2 border-pine bg-card text-pine hover:bg-pine-50;
+    @apply btn border border-pine bg-card text-pine enabled:hover:bg-pine-50;
   }
+  /* Outlined at rest so it never reads as a second primary; fills on hover. */
   .btn-danger {
-    @apply btn border-2 border-berry-700 bg-card text-berry-700 hover:bg-berry-50;
+    @apply btn border border-berry-800 bg-card text-berry-800 enabled:hover:bg-berry-700 enabled:hover:text-white;
   }
   .btn-quiet {
-    @apply btn px-3 text-pine underline underline-offset-4 hover:bg-pine-50;
+    @apply btn px-3 text-pine underline-offset-4 hover:bg-pine-50 hover:underline focus-visible:underline;
   }
   .field-label {
     @apply block font-semibold text-ink;

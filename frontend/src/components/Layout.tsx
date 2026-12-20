@@ -11,6 +11,8 @@ import {
   type PushMenuState,
 } from '../pwa/useDevicePush';
 import InstallBanner from './InstallBanner';
+import Decor from './Decor';
+import Logo from './Logo';
 import LanguageSwitch from './LanguageSwitch';
 import OfflineBanner from './OfflineBanner';
 import UpdateBanner from './UpdateBanner';
@@ -87,6 +89,7 @@ function NotificationsTab() {
 
 export default function Layout() {
   const { t } = useTranslation();
+  const { pathname } = useLocation();
   const { status, session, hasGroup, signOut } = useAuth();
   const navigate = useNavigate();
   const api = useApi();
@@ -103,7 +106,7 @@ export default function Layout() {
 
   return (
     <>
-      <div className="flex min-h-screen flex-col">
+      <div className="flex min-h-screen flex-col overflow-x-clip">
         <a
           href="#main"
           className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-xl focus:bg-card focus:px-4 focus:py-3 focus:shadow"
@@ -114,9 +117,10 @@ export default function Layout() {
           <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-3 px-5 py-2 sm:px-6">
             <Link
               to="/"
-              className="mr-auto inline-flex min-h-tap min-w-tap items-center font-heading text-[15px] font-normal text-ink sm:text-lg"
+              aria-label={t('common.appName')}
+              className="mr-auto inline-flex min-h-tap min-w-tap items-center"
             >
-              {t('common.appName')}
+              <Logo />
             </Link>
             <LanguageSwitch />
             {status === 'signedIn' ? (
@@ -128,7 +132,7 @@ export default function Layout() {
               <NavLink to="/sign-in" className="group inline-flex min-h-tap items-center">
                 {({ isActive }) => (
                   <span
-                    className={`rounded-xl px-3.5 py-1.5 text-sm font-medium text-white transition-colors ${
+                    className={`rounded-full px-3.5 py-1.5 text-sm font-medium text-white transition-colors sm:px-4 ${
                       isActive ? 'bg-berry-800' : 'bg-berry-700 group-hover:bg-berry-800'
                     }`}
                   >
@@ -138,51 +142,53 @@ export default function Layout() {
               </NavLink>
             )}
           </div>
-          <nav
-            aria-label={t('nav.main')}
-            className="mx-auto max-w-5xl overflow-x-auto px-2 pb-2 sm:px-4"
-          >
-            <ul className="flex gap-1">
-              <li>
-                <NavTab to="/" paths={['/', '/wishes/:wishId']}>
-                  {t('nav.board')}
-                </NavTab>
-              </li>
-              {hasGroup('donor') && (
+          {member && (
+            <nav
+              aria-label={t('nav.main')}
+              className="mx-auto max-w-5xl overflow-x-auto px-2 pb-2 sm:px-4"
+            >
+              <ul className="flex gap-1">
                 <li>
-                  <NavTab
-                    to="/my-wishes"
-                    paths={['/my-wishes', '/wishes/:wishId/claimed', '/wishes/:wishId/status']}
-                  >
-                    {t('nav.myWishes')}
+                  <NavTab to="/" paths={['/', '/wishes/:wishId']}>
+                    {t('nav.board')}
                   </NavTab>
                 </li>
-              )}
-              {hasGroup('ngo') && (
-                <>
+                {hasGroup('donor') && (
                   <li>
-                    <NavTab to="/ngo">{t('nav.dashboard')}</NavTab>
-                  </li>
-                  <li>
-                    <NavTab to="/ngo/upload">{t('nav.upload')}</NavTab>
-                  </li>
-                  <li>
-                    <NavTab to="/ngo/wishes" paths={['/ngo/wishes/*']}>
-                      {t('nav.letters')}
+                    <NavTab
+                      to="/my-wishes"
+                      paths={['/my-wishes', '/wishes/:wishId/claimed', '/wishes/:wishId/status']}
+                    >
+                      {t('nav.myWishes')}
                     </NavTab>
                   </li>
+                )}
+                {hasGroup('ngo') && (
+                  <>
+                    <li>
+                      <NavTab to="/ngo">{t('nav.dashboard')}</NavTab>
+                    </li>
+                    <li>
+                      <NavTab to="/ngo/upload">{t('nav.upload')}</NavTab>
+                    </li>
+                    <li>
+                      <NavTab to="/ngo/wishes" paths={['/ngo/wishes/*']}>
+                        {t('nav.letters')}
+                      </NavTab>
+                    </li>
+                    <li>
+                      <NavTab to="/ngo/profile">{t('nav.profile')}</NavTab>
+                    </li>
+                  </>
+                )}
+                {member && push.data?.enabled && (
                   <li>
-                    <NavTab to="/ngo/profile">{t('nav.profile')}</NavTab>
+                    <NotificationsTab />
                   </li>
-                </>
-              )}
-              {member && push.data?.enabled && (
-                <li>
-                  <NotificationsTab />
-                </li>
-              )}
-            </ul>
-          </nav>
+                )}
+              </ul>
+            </nav>
+          )}
           <div className="mx-auto max-w-5xl px-5 sm:px-6">
             <div className="border-b border-line" />
           </div>
@@ -197,8 +203,9 @@ export default function Layout() {
         <main
           id="main"
           tabIndex={-1}
-          className="mx-auto w-full max-w-5xl flex-1 px-5 py-6 sm:px-6 sm:py-8"
+          className="relative isolate mx-auto w-full max-w-5xl flex-1 px-5 py-6 sm:px-6 sm:py-8"
         >
+          <Decor belowMascot={pathname === '/'} />
           <Suspense fallback={<Loading />}>
             <Outlet />
           </Suspense>

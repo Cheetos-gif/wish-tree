@@ -3,6 +3,7 @@ import type { PublicWish } from '@wish-tree/shared';
 import type { CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
+import lights from '../assets/brand/lights.png';
 import { formatPrice } from '../lib/format';
 import Postmark from './Postmark';
 import RibbonBow from './RibbonBow';
@@ -27,8 +28,17 @@ export default function WishCard({ wish }: { wish: PublicWish }) {
   return (
     <article
       style={{ '--tilt': `${tilt}deg` } as CSSProperties}
-      className="relative flex h-full rotate-[var(--tilt)] flex-col gap-3 rounded-postcard border border-line bg-card p-4 shadow-postcard transition-transform focus-within:rotate-0 hover:rotate-0 motion-reduce:rotate-0 motion-reduce:transition-none"
+      className="relative flex h-full rotate-[var(--tilt)] flex-col gap-3 rounded-postcard border border-line bg-card px-4 pb-4 pt-10 shadow-postcard transition-transform focus-within:rotate-0 hover:rotate-0 motion-reduce:rotate-0 motion-reduce:transition-none"
     >
+      {/* A short string of fairy lights along the top-left corner. The image has blank margin:
+          its string starts about 23px down at this width, so it is lifted by that much. */}
+      <img
+        src={lights}
+        alt=""
+        width={368}
+        height={275}
+        className="pointer-events-none absolute -top-[23px] left-2 w-24 max-w-none"
+      />
       {wish.status === 'Claimed' && (
         <RibbonBow className="absolute -top-3.5 left-1/2 -translate-x-1/2" />
       )}

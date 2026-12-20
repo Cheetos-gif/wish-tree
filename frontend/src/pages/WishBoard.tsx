@@ -4,7 +4,7 @@ import type { FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
 import { useWishBoard, type BoardFilters } from '../api/hooks';
-import sparkles from '../assets/brand/sparkles.png';
+import lights from '../assets/brand/lights.png';
 import { TextField } from '../components/Field';
 import Mascot from '../components/Mascot';
 import PageTitle from '../components/PageTitle';
@@ -112,16 +112,18 @@ export default function WishBoard() {
         </div>
       </form>
 
-      <div className="relative min-h-[120px] overflow-hidden rounded-xl bg-pine py-5 pl-24 pr-5 text-white">
+      <div className="relative overflow-hidden rounded-xl bg-pine px-5 pb-6 pt-14 text-center text-white sm:py-8">
+        {/* Fairy lights hang from the top-left corner. The image has blank margin: its string
+            starts about 26px down at this width, so it is lifted by that much. */}
         <img
-          src={sparkles}
+          src={lights}
           alt=""
-          width={228}
-          height={208}
-          className="absolute left-2 top-1 w-20"
+          width={368}
+          height={275}
+          className="pointer-events-none absolute -top-[26px] left-3 w-28 max-w-none"
         />
         <p className="font-heading text-lg font-semibold">{t('board.bannerTitle')}</p>
-        <p className="mt-1 text-sm text-pine-50">{t('board.bannerText')}</p>
+        <p className="mx-auto mt-1 max-w-prose text-sm text-pine-50">{t('board.bannerText')}</p>
       </div>
 
       <section aria-labelledby="results-title" className="space-y-4">
