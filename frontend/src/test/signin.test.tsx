@@ -96,3 +96,44 @@ describe('what the sign-in forms remember', () => {
     await vi.waitFor(() => expect(signIn).toHaveBeenLastCalledWith(EMAIL, PASSWORD));
   });
 });
+
+describe('password reset messages', () => {
+  const cognitoError = (name: string) => Object.assign(new Error(name), { name, code: name });
+
+  it('does not blame the password when the code cannot be sent', async () => {
+    const auth = withAuth({
+      forgotPassword: vi.fn(async () => {
+        throw cognitoError('InvalidParameterException');
+      }),
+    });
+    const { user } = renderApp('/sign-in', { auth });
+    await user.click(await screen.findByRole('button', { name: 'Forgot your password?' }));
+    await user.type(await screen.findByLabelText('Email'), EMAIL);
+    await user.click(screen.getByRole('button', { name: 'Send code' }));
+
+    expect(
+      await screen.findByText(
+        "We couldn't send a code to this email. Check the email and try again.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/password is too weak/)).not.toBeInTheDocument();
+  });
+
+  it('still says the password is too weak when a weak password is chosen at sign-up', async () => {
+    const auth = withAuth({
+      signUp: vi.fn(async () => {
+        throw cognitoError('InvalidParameterException');
+      }),
+    });
+    const { user } = renderApp('/sign-in', { auth });
+    await user.click(await screen.findByRole('button', { name: 'Create a donor account' }));
+    await user.type(await screen.findByLabelText('Your name'), 'Asha');
+    await user.type(screen.getByLabelText('Email'), EMAIL);
+    await user.type(screen.getByLabelText('Password'), PASSWORD);
+    await user.click(screen.getByRole('button', { name: 'Create account' }));
+
+    expect(
+      await screen.findByText('This password is too weak. See the rules below the box.'),
+    ).toBeInTheDocument();
+  });
+});

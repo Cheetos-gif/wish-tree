@@ -3,7 +3,7 @@ import type { ChangeEvent, FormEvent, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
-import { authErrorKind, type Session, type SignInResult } from '../auth/types';
+import { authErrorKind, type AuthAction, type Session, type SignInResult } from '../auth/types';
 import { TextField } from '../components/Field';
 import PageTitle from '../components/PageTitle';
 import { Notice } from '../components/States';
@@ -63,15 +63,16 @@ export default function SignIn() {
     go('confirm', t('auth.errors.notConfirmed'), 'emailAndPassword');
   };
 
-  const run = (action: () => Promise<void>) => async (e: FormEvent) => {
+  /** Runs one form's auth call. `action` names the call, so the error message fits the step. */
+  const run = (action: AuthAction, work: () => Promise<void>) => async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setError(null);
     setInfo(null);
     try {
-      await action();
+      await work();
     } catch (err) {
-      setError(t(`auth.errors.${authErrorKind(err)}`));
+      setError(t(`auth.errors.${authErrorKind(err, action)}`));
     } finally {
       setBusy(false);
     }
@@ -130,7 +131,7 @@ export default function SignIn() {
     signIn: {
       title: t('auth.signInTitle'),
       intro: t('auth.signInIntro'),
-      onSubmit: run(async () => handleResult(await service.signIn(email, password))),
+      onSubmit: run('signIn', async () => handleResult(await service.signIn(email, password))),
       body: (
         <>
           {emailField}
@@ -156,7 +157,7 @@ export default function SignIn() {
     signUp: {
       title: t('auth.signUpTitle'),
       intro: t('auth.signUpIntro'),
-      onSubmit: run(async () => {
+      onSubmit: run('signUp', async () => {
         await service.signUp(email, password, name);
         go('confirm', null, 'emailAndPassword');
       }),
@@ -190,7 +191,7 @@ export default function SignIn() {
     confirm: {
       title: t('auth.confirmTitle'),
       intro: t('auth.confirmIntro', { email }),
-      onSubmit: run(async () => {
+      onSubmit: run('confirmSignUp', async () => {
         await service.confirmSignUp(email, code);
         if (password) return handleResult(await service.signIn(email, password));
         go('signIn', t('auth.confirmed'), 'email');
@@ -202,7 +203,7 @@ export default function SignIn() {
           <button
             type="button"
             className="btn-quiet"
-            onClick={run(async () => {
+            onClick={run('resendCode', async () => {
               await service.resendCode(email);
               setInfo(t('auth.resent'));
             })}
@@ -215,7 +216,9 @@ export default function SignIn() {
     newPassword: {
       title: t('auth.newPasswordTitle'),
       intro: t('auth.newPasswordIntro'),
-      onSubmit: run(async () => handleResult(await service.completeNewPassword(password))),
+      onSubmit: run('completeNewPassword', async () =>
+        handleResult(await service.completeNewPassword(password)),
+      ),
       body: (
         <>
           <TextField
@@ -233,7 +236,7 @@ export default function SignIn() {
     mfa: {
       title: t('auth.mfaTitle'),
       intro: t('auth.mfaIntro'),
-      onSubmit: run(async () => handleResult(await service.sendMfaCode(code))),
+      onSubmit: run('sendMfaCode', async () => handleResult(await service.sendMfaCode(code))),
       body: (
         <>
           {codeField}
@@ -244,7 +247,7 @@ export default function SignIn() {
     forgot: {
       title: t('auth.forgotTitle'),
       intro: t('auth.forgotIntro'),
-      onSubmit: run(async () => {
+      onSubmit: run('forgotPassword', async () => {
         await service.forgotPassword(email);
         go('reset', null, 'email');
       }),
@@ -261,7 +264,7 @@ export default function SignIn() {
     reset: {
       title: t('auth.resetTitle'),
       intro: t('auth.resetIntro', { email }),
-      onSubmit: run(async () => {
+      onSubmit: run('confirmPassword', async () => {
         await service.confirmPassword(email, code, password);
         go('signIn', t('auth.resetDone'), 'email');
       }),

@@ -47,14 +47,44 @@ export type AuthErrorKind =
   | 'badPassword'
   | 'badCode'
   | 'expiredCode'
+  | 'codeNotSent'
   | 'tooMany'
   | 'generic';
 
-export function authErrorKind(err: unknown): AuthErrorKind {
-  const name =
-    typeof err === 'object' && err !== null
-      ? String((err as { code?: unknown; name?: unknown }).code ?? (err as { name?: unknown }).name)
-      : '';
+/**
+ * The auth call that failed. Cognito uses the same error name for different problems in
+ * different calls, so the message depends on the call as well as the name.
+ */
+export type AuthAction =
+  | 'signIn'
+  | 'signUp'
+  | 'confirmSignUp'
+  | 'resendCode'
+  | 'completeNewPassword'
+  | 'sendMfaCode'
+  | 'forgotPassword'
+  | 'confirmPassword';
+
+/** Calls that set a new password. Only these can fail because the password is too weak. */
+const SETS_PASSWORD: ReadonlySet<AuthAction> = new Set([
+  'signUp',
+  'completeNewPassword',
+  'confirmPassword',
+]);
+
+/** Calls that send a password. Only these can fail because the password is wrong. */
+const SENDS_PASSWORD: ReadonlySet<AuthAction> = new Set(['signIn', ...SETS_PASSWORD]);
+
+/** Calls that ask Cognito to email a code. */
+const SENDS_CODE: ReadonlySet<AuthAction> = new Set(['forgotPassword', 'resendCode']);
+
+function errorName(err: unknown): string {
+  return typeof err === 'object' && err !== null
+    ? String((err as { code?: unknown; name?: unknown }).code ?? (err as { name?: unknown }).name)
+    : '';
+}
+
+function kindByName(name: string): AuthErrorKind {
   switch (name) {
     case 'NotAuthorizedException':
     case 'UserNotFoundException':
@@ -77,6 +107,20 @@ export function authErrorKind(err: unknown): AuthErrorKind {
     default:
       return 'generic';
   }
+}
+
+/**
+ * Chooses the message for a failed auth call. A password message is shown only for a call that
+ * sends a password: for example Cognito answers InvalidParameterException to forgotPassword when
+ * the account has no verified email, and that has nothing to do with the password.
+ */
+export function authErrorKind(err: unknown, action: AuthAction): AuthErrorKind {
+  const kind = kindByName(errorName(err));
+  const aboutPassword =
+    (kind === 'badPassword' && !SETS_PASSWORD.has(action)) ||
+    (kind === 'wrongPassword' && !SENDS_PASSWORD.has(action));
+  if (!aboutPassword) return kind;
+  return SENDS_CODE.has(action) ? 'codeNotSent' : 'generic';
 }
 
 function decodeSegment(segment: string): unknown {
