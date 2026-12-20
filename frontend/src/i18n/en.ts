@@ -133,6 +133,9 @@ export const en = {
     emptyTitle: 'No open wishes here right now',
     emptyText: 'Try another city or price, or come back soon.',
     results: 'Wishes waiting for a donor',
+    bannerTitle: 'Every gift goes to an NGO',
+    bannerText:
+      "The NGO that cares for the child hands it over, so you never need the child's address.",
   },
   wish: {
     giftIdea: 'Gift idea',

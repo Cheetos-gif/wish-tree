@@ -12,10 +12,12 @@
 // chromium`, or Google Chrome / Microsoft Edge installed. Options:
 //   --lang=en|hi   one language only        --only=text   only cases whose id contains text
 //   --details      print the incomplete (not decidable by axe) elements too
+//   --shots=dir    also save a full-page screenshot of every state as dir/<case>-<lang>.png
+//   --width=402    browser width in px (default 1100); 402 is the phone design width
 // Exit code 1 if any `color-contrast` violation is found.
 
 /* global window, document, sessionStorage, localStorage -- only used inside functions that run in the browser page (page.evaluate, addInitScript), never in Node */
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -575,6 +577,12 @@ async function launch() {
 }
 
 async function audit(p) {
+  // The watermark (two faint stars, #F1E8D8, behind donor pages) is hidden for the audit: axe
+  // cannot resolve the background there and then skips every text above it. The text colours
+  // over the star colour were checked by hand instead: ink 12.4:1, ink-soft 5.9:1, pine 6.2:1,
+  // pine-800 8.6:1, marigold-700 5.7:1, berry-800 6.0:1, and berry-700 4.47:1. That one is just
+  // under 4.5:1, so red text must not sit straight on paper where a star can be.
+  await p.addStyleTag({ content: '.watermark::before { display: none !important; }' });
   await p.addScriptTag({ path: AXE });
   return p.evaluate(async () => {
     const r = await window.axe.run(document, {
@@ -604,7 +612,7 @@ async function audit(p) {
 
 async function runCase(browser, base, T, c, lang) {
   const context = await browser.newContext({
-    viewport: { width: 1100, height: 900 },
+    viewport: { width: Number(args.width) || 1100, height: 900 },
     locale: lang === 'hi' ? 'hi-IN' : 'en-IN',
   });
   await context.addInitScript(
@@ -633,6 +641,10 @@ async function runCase(browser, base, T, c, lang) {
     if (c.setup) await c.setup(p, T);
     await settled();
     await p.evaluate(() => document.fonts.ready);
+    if (args.shots) {
+      mkdirSync(args.shots, { recursive: true });
+      await p.screenshot({ path: path.join(args.shots, `${c.id}-${lang}.png`), fullPage: true });
+    }
     return { ...(await audit(p)), problems };
   } catch (e) {
     return {

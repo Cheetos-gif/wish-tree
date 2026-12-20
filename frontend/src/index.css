@@ -65,4 +65,32 @@
   .card {
     @apply rounded-2xl border border-line bg-card p-5;
   }
+  /* The airmail stripe, as in mascot-peek.svg: berry and pale pine, leaning right at 52 degrees,
+     8px wide on a 16px repeat across the page. Used for the mascot's stripe and airmail borders. */
+  .airmail {
+    background-image: repeating-linear-gradient(
+      128deg,
+      theme('colors.berry.DEFAULT') 0 6.3px,
+      theme('colors.pine.50') 6.3px 12.6px
+    );
+  }
+  /* Two big, faint 8-point stars at the lower left and right of a donor page, behind the content.
+     Drawn on a pseudo-element, so the text above them is still checked by the contrast audit
+     (an extra element under the text would make axe give up on it). Runs to the screen edge. */
+  .watermark {
+    --star: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><polygon fill='%23F1E8D8' points='50.0,0.0 63.8,16.7 85.4,14.6 83.3,36.2 100.0,50.0 83.3,63.8 85.4,85.4 63.8,83.3 50.0,100.0 36.2,83.3 14.6,85.4 16.7,63.8 0.0,50.0 16.7,36.2 14.6,14.6 36.2,16.7'/></svg>");
+    @apply relative isolate;
+  }
+  .watermark::before {
+    content: '';
+    @apply pointer-events-none absolute -left-5 -right-5 inset-y-0 -z-10 sm:-left-6 sm:-right-6;
+    background-image: var(--star), var(--star);
+    background-repeat: no-repeat;
+    background-size:
+      16rem 16rem,
+      16rem 16rem;
+    background-position:
+      -6rem calc(100% - 2.5rem),
+      calc(100% + 6rem) calc(100% - 16rem);
+  }
 }
