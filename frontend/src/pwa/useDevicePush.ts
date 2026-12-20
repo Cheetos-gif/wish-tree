@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { useApi } from '../api/ApiProvider';
 import type { ApiClient } from '../api/client';
 import { call, callEmpty } from '../api/errors';
 import { useAuth } from '../auth/AuthProvider';
 import {
-  browserSubscription,
+  notificationPermission,
   readRecord,
   subscribeBrowser,
+  subscribePermission,
+  subscribeRecord,
   subscriptionInput,
   unsubscribeBrowser,
+  workerSubscription,
   writeRecord,
   type DeviceRecord,
   type PushKind,
@@ -46,10 +49,13 @@ export function useDevicePush() {
   useEffect(() => {
     let live = true;
     const r = readRecord();
-    browserSubscription()
-      .catch(() => null)
+    workerSubscription()
+      .catch(() => undefined)
       .then((sub) => {
         if (!live) return;
+        // The browser dropped the subscription (the user cleared site data, or the push
+        // service expired it): forget the record too, so the menu says Off.
+        if (r && r.owner === owner && sub === null) writeRecord(null);
         setRecord(r && sub && r.owner === owner ? r : null);
         setChecked(true);
       });
@@ -85,6 +91,22 @@ export function useDevicePush() {
   const sendTest = useCallback(() => callEmpty(api.POST('/push/test')), [api]);
 
   return { checked, on: record !== null, record, save, turnOff, sendTest };
+}
+
+/** What the Notifications menu item says about this device. */
+export type PushMenuState = 'on' | 'off' | 'blocked';
+
+/**
+ * The state the Notifications link shows: `blocked` when the browser blocks notifications for
+ * this site, `on` when the signed-in account turned push on on this device, else `off`. It
+ * follows the settings page, other tabs and the browser's site settings without a reload.
+ */
+export function usePushMenuState(): PushMenuState {
+  const { session } = useAuth();
+  const recordOwner = useSyncExternalStore(subscribeRecord, () => readRecord()?.owner ?? null);
+  const permission = useSyncExternalStore(subscribePermission, () => notificationPermission());
+  if (permission === 'denied') return 'blocked';
+  return session?.sub && recordOwner === session.sub ? 'on' : 'off';
 }
 
 /**

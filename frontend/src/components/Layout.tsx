@@ -1,10 +1,15 @@
-import { Suspense } from 'react';
+import { Suspense, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, matchPath, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useApi } from '../api/ApiProvider';
 import { usePushConfig } from '../api/hooks';
 import { useAuth } from '../auth/AuthProvider';
-import { forgetDevicePush, useForeignPushGuard } from '../pwa/useDevicePush';
+import {
+  forgetDevicePush,
+  useForeignPushGuard,
+  usePushMenuState,
+  type PushMenuState,
+} from '../pwa/useDevicePush';
 import InstallBanner from './InstallBanner';
 import LanguageSwitch from './LanguageSwitch';
 import OfflineBanner from './OfflineBanner';
@@ -23,11 +28,14 @@ const navClass = ({ isActive }: { isActive: boolean }) =>
 function NavTab({
   to,
   paths = [to],
+  badge,
   children,
 }: {
   to: string;
   /** Route patterns, matched whole, for which this tab is current. */
   paths?: string[];
+  /** A short state after the label, read as part of the link's name. */
+  badge?: ReactNode;
   children: string;
 }) {
   const { pathname } = useLocation();
@@ -39,7 +47,41 @@ function NavTab({
       className={navClass({ isActive: current })}
     >
       {children}
+      {badge && <> {badge}</>}
     </Link>
+  );
+}
+
+const pushBadgeClass: Record<PushMenuState, string> = {
+  on: 'bg-pine-800 text-paper',
+  off: 'border border-ink/30 text-ink',
+  blocked: 'bg-berry-50 text-berry-800',
+};
+
+const pushBadgeKey = {
+  on: 'nav.notificationsOn',
+  off: 'nav.notificationsOff',
+  blocked: 'nav.notificationsBlocked',
+} as const;
+
+/** The Notifications tab, with whether this device gets them: On, Off or Blocked. */
+function NotificationsTab() {
+  const { t } = useTranslation();
+  const state = usePushMenuState();
+  return (
+    <NavTab
+      to="/notifications"
+      badge={
+        <span
+          data-state={state}
+          className={`ml-1.5 inline-block rounded-full px-2 py-0.5 text-xs font-semibold no-underline ${pushBadgeClass[state]}`}
+        >
+          {t(pushBadgeKey[state])}
+        </span>
+      }
+    >
+      {t('nav.notifications')}
+    </NavTab>
   );
 }
 
@@ -133,7 +175,7 @@ export default function Layout() {
               )}
               {member && push.data?.enabled && (
                 <li>
-                  <NavTab to="/notifications">{t('nav.notifications')}</NavTab>
+                  <NotificationsTab />
                 </li>
               )}
             </ul>
