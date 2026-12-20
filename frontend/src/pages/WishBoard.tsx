@@ -1,3 +1,4 @@
+import { LockSimple } from '@phosphor-icons/react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -50,7 +51,9 @@ export default function WishBoard() {
       <div className="space-y-3">
         <PageTitle title={t('board.title')}>{t('board.title')}</PageTitle>
         <p className="max-w-prose text-lg">{t('board.intro')}</p>
-        <p className="text-ink-soft">🔒 {t('common.privacyNote')}</p>
+        <p className="flex items-center gap-1.5 text-ink-soft">
+          <LockSimple size={16} weight="duotone" aria-hidden="true" /> {t('common.privacyNote')}
+        </p>
       </div>
 
       <form

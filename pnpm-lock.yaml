@@ -102,6 +102,9 @@ importers:
       '@fontsource/kalam':
         specifier: ^5.3.1
         version: 5.3.1
+      '@phosphor-icons/react':
+        specifier: ^2.1.10
+        version: 2.1.10(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       '@tanstack/react-query':
         specifier: ^5.108.8
         version: 5.108.8(@types/react@18.3.33)(react@18.3.1)
@@ -1139,6 +1142,13 @@ packages:
 
   '@paulirish/trace_engine@0.0.72':
     resolution: {integrity: sha512-vXa1/bHXrQWz2/C6P79/ZQVp3X+dxLjzp1RmEjOWGi+WkiJUdjH9qgRzxs25Dct5wD2WQcmz8IqJ4M+GtEHDDQ==}
+
+  '@phosphor-icons/react@2.1.10':
+    resolution: {integrity: sha512-vt8Tvq8GLjheAZZYa+YG/pW7HDbov8El/MANW8pOAz4eGxrwhnbfrQZq0Cp4q8zBEu8NIhHdnr+r8thnfRSNYA==}
+    engines: {node: '>=10'}
+    peerDependencies:
+      react: '>= 16.8'
+      react-dom: '>= 16.8'
 
   '@puppeteer/browsers@3.3.3':
     resolution: {integrity: sha512-Spnk3z9f0kdpv2MDtrYKLBgfiOHZS8VpoSPUMRtvNSByTR6cwZqNoQkHebwKTfFiKhzYrFJs4TvEnegFjGAf2g==}
@@ -4044,6 +4054,11 @@ snapshots:
   '@paulirish/trace_engine@0.0.72':
     dependencies:
       third-party-web: 0.30.0
+
+  '@phosphor-icons/react@2.1.10(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
+    dependencies:
+      react: 18.3.1
+      react-dom: 18.3.1(react@18.3.1)
 
   '@puppeteer/browsers@3.3.3':
     dependencies:

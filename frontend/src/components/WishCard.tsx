@@ -1,3 +1,4 @@
+import { Gift } from '@phosphor-icons/react';
 import type { PublicWish } from '@wish-tree/shared';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
@@ -29,7 +30,11 @@ export default function WishCard({ wish }: { wish: PublicWish }) {
             .join(' · ')}
         </p>
         <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-2">
-          {wish.giftIdea && <span className="font-semibold">🎁 {wish.giftIdea}</span>}
+          {wish.giftIdea && (
+            <span className="inline-flex items-center gap-1.5 font-semibold">
+              <Gift size={20} weight="duotone" aria-hidden="true" /> {wish.giftIdea}
+            </span>
+          )}
           {price && (
             <span className="font-semibold text-berry-700">
               {t('common.aboutPrice', { price })}

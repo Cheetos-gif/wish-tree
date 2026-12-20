@@ -1,3 +1,4 @@
+import { ArrowLeft, LockSimple } from '@phosphor-icons/react';
 import { useEffect, useId, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { NgoWish, RejectReason, ReviewWishRequest } from '@wish-tree/shared';
@@ -220,7 +221,7 @@ export default function ReviewWish() {
   return (
     <section className="space-y-6">
       <Link to="/ngo/wishes?status=PendingReview" className="btn-quiet -ml-3">
-        ← {t('review.backToList')}
+        <ArrowLeft size={20} weight="duotone" aria-hidden="true" /> {t('review.backToList')}
       </Link>
       <PageTitle title={title}>{title}</PageTitle>
       <p className="max-w-prose text-ink-soft">{t('review.intro')}</p>
@@ -231,7 +232,10 @@ export default function ReviewWish() {
           <h2 id="original-title" className="text-xl font-semibold">
             {t('review.original')}
           </h2>
-          <p className="text-sm text-ink-soft">🔒 {t('review.originalPrivate')}</p>
+          <p className="flex items-center gap-1.5 text-sm text-ink-soft">
+            <LockSimple size={16} weight="duotone" aria-hidden="true" />{' '}
+            {t('review.originalPrivate')}
+          </p>
           {letter && !letterFailed ? (
             <a href={letter} target="_blank" rel="noopener noreferrer" className="block">
               <img

@@ -1,3 +1,4 @@
+import { Camera, X } from '@phosphor-icons/react';
 import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -117,7 +118,7 @@ export default function UploadLetters() {
           htmlFor="letter-photos"
           className={`btn-secondary cursor-pointer ${running ? 'pointer-events-none opacity-60' : ''}`}
         >
-          <span aria-hidden="true">📷</span> {t('upload.choose')}
+          <Camera size={20} weight="duotone" aria-hidden="true" /> {t('upload.choose')}
         </label>
         <p id="letter-photos-hint" className="field-hint">
           {t('upload.hint')}
@@ -177,7 +178,7 @@ export default function UploadLetters() {
                     onClick={() => remove(item)}
                     aria-label={t('upload.remove', { name: item.file.name })}
                   >
-                    ✕
+                    <X size={20} weight="bold" aria-hidden="true" />
                   </button>
                 )}
               </li>

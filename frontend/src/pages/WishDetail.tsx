@@ -1,3 +1,4 @@
+import { ArrowLeft, LockSimple } from '@phosphor-icons/react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
@@ -108,7 +109,7 @@ export default function WishDetail() {
   return (
     <article className="space-y-6">
       <Link to="/" className="btn-quiet -ml-3">
-        ← {t('wish.backToBoard')}
+        <ArrowLeft size={20} weight="duotone" aria-hidden="true" /> {t('wish.backToBoard')}
       </Link>
       <div className="grid gap-6 md:grid-cols-2">
         <WishImage
@@ -155,7 +156,9 @@ export default function WishDetail() {
             <p>{t('wish.grantText')}</p>
             {action}
             {claim.error && !taken && <Notice tone="error">{t(errorKey(claim.error))}</Notice>}
-            <p className="text-sm text-ink-soft">🔒 {t('common.privacyNote')}</p>
+            <p className="flex items-center gap-1.5 text-sm text-ink-soft">
+              <LockSimple size={16} weight="duotone" aria-hidden="true" /> {t('common.privacyNote')}
+            </p>
           </section>
         </div>
       </div>

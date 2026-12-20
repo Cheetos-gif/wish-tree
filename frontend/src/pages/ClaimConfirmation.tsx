@@ -1,3 +1,4 @@
+import { Confetti } from '@phosphor-icons/react';
 import type { ClaimResult } from '@wish-tree/shared';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useParams } from 'react-router-dom';
@@ -33,9 +34,7 @@ export default function ClaimConfirmation() {
   return (
     <section className="max-w-2xl space-y-6">
       <div className="space-y-2">
-        <p aria-hidden="true" className="text-5xl">
-          🎉
-        </p>
+        <Confetti size={40} weight="duotone" aria-hidden="true" className="text-marigold-700" />
         <PageTitle title={title}>{title}</PageTitle>
       </div>
 
