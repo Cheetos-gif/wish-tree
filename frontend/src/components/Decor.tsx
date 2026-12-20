@@ -119,3 +119,47 @@ export default function Decor({ belowMascot = false }: { belowMascot?: boolean }
     </div>
   );
 }
+
+const HERO: {
+  kind: Kind;
+  color: keyof typeof FILL;
+  x: number;
+  y: number;
+  w: number;
+  rot: number;
+}[] = [
+  { kind: 'gift', color: 'berry', x: 84, y: 2, w: 5, rot: 12 },
+  { kind: 'bow', color: 'gold', x: 44, y: -8, w: 4, rot: -8 },
+  { kind: 'gift', color: 'pine', x: 58, y: 78, w: 4.5, rot: -10 },
+  { kind: 'gift', color: 'gold', x: 6, y: 84, w: 4, rot: 8 },
+  { kind: 'sparkle', color: 'berry', x: 92, y: 62, w: 2.5, rot: 0 },
+  { kind: 'sparkle', color: 'gold', x: 20, y: -4, w: 2.25, rot: 0 },
+];
+
+/**
+ * A few gifts, a bow and sparkles behind the hero text of the home page, a little larger than
+ * the page-wide scatter so the text sits on them. Wide screens only. The parent must be
+ * `relative isolate`. Hidden from the contrast audit like the rest (`.decor`).
+ */
+export function HeroDecor() {
+  return (
+    <div
+      aria-hidden="true"
+      className="decor pointer-events-none absolute -inset-x-6 -inset-y-8 -z-10 hidden lg:block"
+    >
+      {HERO.map((it, i) => (
+        <Shape
+          key={i}
+          kind={it.kind}
+          className={`absolute ${FILL[it.color]}`}
+          style={{
+            left: `${it.x}%`,
+            top: `${it.y}%`,
+            width: `${it.w}rem`,
+            transform: `rotate(${it.rot}deg)`,
+          }}
+        />
+      ))}
+    </div>
+  );
+}

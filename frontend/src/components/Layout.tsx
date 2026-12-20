@@ -11,6 +11,7 @@ import {
   type PushMenuState,
 } from '../pwa/useDevicePush';
 import InstallBanner from './InstallBanner';
+import giftLine from '../assets/brand/gift-line.png';
 import Decor from './Decor';
 import Logo from './Logo';
 import LanguageSwitch from './LanguageSwitch';
@@ -114,7 +115,7 @@ export default function Layout() {
           {t('common.skipToContent')}
         </a>
         <header>
-          <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-3 px-5 py-2 sm:px-6">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-3 px-5 py-2 sm:px-6">
             <Link
               to="/"
               aria-label={t('common.appName')}
@@ -145,7 +146,7 @@ export default function Layout() {
           {member && (
             <nav
               aria-label={t('nav.main')}
-              className="mx-auto max-w-5xl overflow-x-auto px-2 pb-2 sm:px-4"
+              className="mx-auto max-w-7xl overflow-x-auto px-2 pb-2 sm:px-4"
             >
               <ul className="flex gap-1">
                 <li>
@@ -189,7 +190,7 @@ export default function Layout() {
               </ul>
             </nav>
           )}
-          <div className="mx-auto max-w-5xl px-5 sm:px-6">
+          <div className="mx-auto max-w-7xl px-5 sm:px-6">
             <div className="border-b border-line" />
           </div>
           {__LOCAL_DEV__ && (
@@ -203,18 +204,30 @@ export default function Layout() {
         <main
           id="main"
           tabIndex={-1}
-          className="relative isolate mx-auto w-full max-w-5xl flex-1 px-5 py-6 sm:px-6 sm:py-8"
+          className="relative isolate mx-auto w-full max-w-7xl flex-1 px-5 py-6 sm:px-6 sm:py-8"
         >
           <Decor belowMascot={pathname === '/'} />
           <Suspense fallback={<Loading />}>
             <Outlet />
           </Suspense>
         </main>
-        <footer className="border-t border-line px-5 py-6 text-center text-sm text-ink-soft">
-          <p>{t('common.tagline')}</p>
-          {session?.email && (
-            <p className="mt-1">{t('nav.signedInAs', { email: session.email })}</p>
-          )}
+        <footer className="mt-8 text-center text-sm text-ink-soft">
+          {/* The row of gifts, repeated side by side across the full width and standing on the
+              footer's top line. The image is 1000 x 389, so it is drawn at the strip's height.
+              Decoration. */}
+          <div className="border-b border-line">
+            <div
+              aria-hidden="true"
+              className="h-[130px] bg-[length:auto_100%] bg-[position:center_bottom] bg-repeat-x opacity-40 sm:h-[170px]"
+              style={{ backgroundImage: `url(${giftLine})` }}
+            />
+          </div>
+          <div className="mx-auto max-w-7xl px-5 py-6 sm:px-6">
+            <p>{t('common.tagline')}</p>
+            {session?.email && (
+              <p className="mt-1">{t('nav.signedInAs', { email: session.email })}</p>
+            )}
+          </div>
         </footer>
       </div>
       {/* After the page, held at the bottom of the screen: the install offer comes late (when the

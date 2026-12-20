@@ -16,7 +16,7 @@ import mascot from '../assets/brand/mascot-peek.svg';
 export default function Mascot({ className = '' }: { className?: string }) {
   return (
     <div aria-hidden="true" className={`relative ${className}`}>
-      <div className="airmail absolute inset-x-0 top-[65.85%] h-[5.69%]" />
+      <div className="airmail absolute inset-x-0 top-[65.85%] h-[5.69%] lg:[mask-image:linear-gradient(to_right,transparent,#000_14%,#000_86%,transparent)]" />
       <div
         className="relative mx-auto aspect-[402/246] w-full max-w-[520px] bg-[length:100%_auto] bg-[position:0_35.47%] bg-no-repeat"
         style={{ backgroundImage: `url(${mascot})` }}
