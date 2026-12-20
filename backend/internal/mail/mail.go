@@ -74,6 +74,7 @@ type part struct {
 // wish text or an NGO address can't inject HTML. Only redacted images are ever passed in.
 type email struct {
 	Subject, Preheader string
+	LogoURL, LogoAlt   string // the hosted header logo; message fills them in
 	ImageURL, ImageAlt string // redacted wish or thank-you note image, or empty
 	Parts              []part // English, then Hindi
 	Quote, GiftIdea    string // the wish as published
@@ -81,6 +82,11 @@ type email struct {
 	Reference          string
 	LinkURL, LinkText  string // a button, or empty
 }
+
+// LogoURL is the header logo: the web app's public 192 px icon, hosted, not attached, so the
+// email stays small. Many clients block remote images, so the layout also has a text wordmark
+// and the image has alt text.
+const LogoURL = "https://wish-tree.upayan.dev/icons/icon-192.png"
 
 // langs is the order the languages appear in every email.
 var langs = []string{"en", "hi"}
@@ -165,6 +171,7 @@ var layout = template.Must(template.New("email").Funcs(template.FuncMap{
 
 // message renders e into both parts.
 func (e email) message(to string) Message {
+	e.LogoURL, e.LogoAlt = LogoURL, both("alt.logo")
 	var html bytes.Buffer
 	if err := layout.Execute(&html, e); err != nil {
 		// The template is fixed and the data is strings, so this only fails on a code bug.
