@@ -582,7 +582,12 @@ async function audit(p) {
   // over the star colour were checked by hand instead: ink 12.4:1, ink-soft 5.9:1, pine 6.2:1,
   // pine-800 8.6:1, marigold-700 5.7:1, berry-800 6.0:1, and berry-700 4.47:1. That one is just
   // under 4.5:1, so red text must not sit straight on paper where a star can be.
-  await p.addStyleTag({ content: '.watermark::before { display: none !important; }' });
+  // The faint ruled lines under the wish text (#E3D6C2, `.ruled`) are hidden for the same
+  // reason: the wish text is ink, 14.8:1 on the card and 10.5:1 on a line.
+  await p.addStyleTag({
+    content:
+      '.watermark::before { display: none !important; } .ruled { background-image: none !important; }',
+  });
   await p.addScriptTag({ path: AXE });
   return p.evaluate(async () => {
     const r = await window.axe.run(document, {

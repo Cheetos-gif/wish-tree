@@ -74,9 +74,9 @@
       theme('colors.pine.50') 6.3px 12.6px
     );
   }
-  /* Two big, faint 8-point stars at the lower left and right of a donor page, behind the content.
-     Drawn on a pseudo-element, so the text above them is still checked by the contrast audit
-     (an extra element under the text would make axe give up on it). Runs to the screen edge. */
+  /* Two big, faint 8-point stars at the lower left and right of a donor page, behind the content,
+     running to the screen edge. The contrast audit hides them (e2e/contrast.mjs): axe cannot
+     resolve the background there and would skip all the text above. */
   .watermark {
     --star: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><polygon fill='%23F1E8D8' points='50.0,0.0 63.8,16.7 85.4,14.6 83.3,36.2 100.0,50.0 83.3,63.8 85.4,85.4 63.8,83.3 50.0,100.0 36.2,83.3 14.6,85.4 16.7,63.8 0.0,50.0 16.7,36.2 14.6,14.6 36.2,16.7'/></svg>");
     @apply relative isolate;
@@ -92,5 +92,35 @@
     background-position:
       -6rem calc(100% - 2.5rem),
       calc(100% + 6rem) calc(100% - 16rem);
+  }
+  /* Faint lines to write on, one per line of the wish text. Set --rule to the line height. The
+     contrast audit hides them too: the lines are #E3D6C2, and ink on that is 10.5:1. */
+  .ruled {
+    --rule: 30px;
+    background-image: repeating-linear-gradient(
+      to bottom,
+      transparent 0,
+      transparent calc(var(--rule) - 1px),
+      theme('colors.line') calc(var(--rule) - 1px),
+      theme('colors.line') var(--rule)
+    );
+  }
+  /* Stamps and postmarks: Courier Prime for English words and numbers only. Courier has no
+     Devanagari, so Hindi falls back to the body font. */
+  .post-label {
+    @apply font-post text-xs font-bold uppercase tracking-[0.08em];
+  }
+  :lang(hi) .post-label,
+  :lang(hi) .postmark {
+    @apply font-body font-semibold normal-case tracking-normal;
+  }
+  /* A stamp: pink, with a perforated edge made of a dotted border in the card colour. */
+  .stamp {
+    @apply post-label border-[3px] border-dotted border-card bg-stamp px-3 py-4 text-center text-berry-800;
+  }
+  /* The postmark is 60px across, so its 11px letters are spaced 0.02em, not 0.08em: "SILIGURI"
+     must fit inside the circle. */
+  .postmark {
+    @apply flex h-[60px] w-[60px] shrink-0 flex-col items-center justify-center rounded-full border-[1.5px] border-ink-soft/60 px-1 text-center font-post text-[11px] font-bold uppercase leading-[1.15] tracking-[0.02em] text-ink-soft;
   }
 }
