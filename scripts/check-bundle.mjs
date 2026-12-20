@@ -42,6 +42,21 @@ export function scanDist(dir) {
   return found;
 }
 
+/**
+ * Returns the built scripts, styles and pages that hold a `data:` image or font. The site's
+ * Content Security Policy (infra/lib/security-headers.ts) has no `data:` in img-src or font-src,
+ * so the browser would block it, and the page would lose the image on the deployed site only.
+ * Vite turns any small file imported from src/ into one: keep such files in public/.
+ * (An SVG that carries its own embedded image is fine: it loads as one image.)
+ */
+export function scanDataUrls(dir) {
+  if (!existsSync(dir)) throw new ScriptError(`${dir} does not exist. Run pnpm build first.`, 2);
+  return files(dir)
+    .filter((file) => /\.(js|mjs|css|html)$/.test(file))
+    .filter((file) => /data:(?:image|font)\//.test(readFileSync(file, 'utf8')))
+    .map((file) => path.relative(dir, file));
+}
+
 /** `vite build --mode offline` must fail with the development-only error. */
 export async function offlineBuildRefused(frontendDir = repoPath('frontend')) {
   const vite = path.join(frontendDir, 'node_modules', 'vite', 'bin', 'vite.js');
@@ -64,12 +79,18 @@ async function checkBundle(dist = repoPath('frontend', 'dist')) {
   if (found.length > 0) {
     throw new ScriptError(`The production build contains offline-only code:\n${found.join('\n')}`);
   }
+  const dataUrls = scanDataUrls(dist);
+  if (dataUrls.length > 0) {
+    throw new ScriptError(
+      `The production build has a data: image or font, which the site's Content Security Policy blocks. Move the file to frontend/public:\n${dataUrls.join('\n')}`,
+    );
+  }
   if (!(await offlineBuildRefused())) {
     throw new ScriptError(
       'vite build --mode offline did not fail with the development-only error.',
     );
   }
-  console.log('Production bundle has no local sign-in; offline build is refused.');
+  console.log('Production bundle has no local sign-in or data: URLs; offline build is refused.');
 }
 
 if (isMain(import.meta.url)) {

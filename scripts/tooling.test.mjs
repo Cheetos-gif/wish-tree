@@ -16,7 +16,7 @@ import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chunk, listGoFiles, requireCgo } from './check-go.mjs';
-import { scanDist } from './check-bundle.mjs';
+import { scanDataUrls, scanDist } from './check-bundle.mjs';
 import { compare, formatTypeScript, genApi } from './gen-api.mjs';
 import { fixtureEnv, localInit, NGOS_TABLE, WISHES_TABLE } from './local-init.mjs';
 import { COMMANDS, doctor, local, parseVersion, PROJECT, versionAtLeast } from './local.mjs';
@@ -428,6 +428,23 @@ describe('check-bundle', () => {
     assert.deepEqual(scanDist(dist), []);
     await writeFile(path.join(dist, 'assets', 'chunk.js'), 'fetch("/__local/session")');
     assert.deepEqual(scanDist(dist), [`${path.join('assets', 'chunk.js')}: /__local`]);
+  });
+
+  test('finds a data: image the Content Security Policy would block', async () => {
+    const dist = await fixtureDir('dist with data urls');
+    await mkdir(path.join(dist, 'assets'), { recursive: true });
+    await writeFile(path.join(dist, 'assets', 'index.css'), 'a{background:url(/assets/star.svg)}');
+    // An SVG that embeds its own picture loads as one image, so it is allowed.
+    await writeFile(
+      path.join(dist, 'assets', 'art.svg'),
+      '<svg><image href="data:image/png;base64,AA"/></svg>',
+    );
+    assert.deepEqual(scanDataUrls(dist), []);
+    await writeFile(
+      path.join(dist, 'assets', 'index.css'),
+      'a{background:url("data:image/svg+xml,<svg/>")}',
+    );
+    assert.deepEqual(scanDataUrls(dist), [path.join('assets', 'index.css')]);
   });
 
   test('a missing build names what to run', () => {
