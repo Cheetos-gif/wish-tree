@@ -55,7 +55,7 @@ func TestTemplates(t *testing.T) {
 			name:     "delivered without a note",
 			msg:      mail.ThankYou(mail.ThankYouDetails{To: "d@example.com", WishText: "A doll"}),
 			wantBoth: []string{"Hi,", "नमस्ते,", "Thank you for making a child smile"},
-			notHTML:  []string{"<img", "<a "},
+			notHTML:  []string{"with names hidden", "<a "}, // the logo is the only image
 		},
 		{
 			name:     "an unsafe image URL is neutralised",
@@ -73,6 +73,17 @@ func TestTemplates(t *testing.T) {
 				if strings.Contains(part, "!missing:") {
 					t.Errorf("a key is missing from messages.json: %s", part)
 				}
+			}
+			// Every email has the hosted logo, with alt text, as an image link, not an attachment.
+			logo := `src="` + mail.LogoURL + `"`
+			if !strings.Contains(tt.msg.HTML, logo) || !strings.Contains(tt.msg.HTML, `alt="Wish Tree logo / विश ट्री का लोगो"`) {
+				t.Errorf("HTML has no logo with alt text")
+			}
+			if strings.Contains(tt.msg.Text, mail.LogoURL) {
+				t.Errorf("text part contains the logo URL")
+			}
+			if strings.Contains(tt.msg.HTML, "<svg") || strings.Contains(tt.msg.HTML, "data:image") {
+				t.Errorf("HTML has an inline image")
 			}
 			for _, s := range tt.wantBoth {
 				if !strings.Contains(tt.msg.Text, s) || !strings.Contains(tt.msg.HTML, s) {

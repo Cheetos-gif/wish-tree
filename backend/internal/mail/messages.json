@@ -10,6 +10,7 @@
   "label.giftIdea": { "en": "Gift idea", "hi": "उपहार का सुझाव" },
   "label.sendTo": { "en": "Send the gift to", "hi": "उपहार यहाँ भेजें" },
   "label.reference": { "en": "Reference for the package", "hi": "पैकेट पर लिखें" },
+  "alt.logo": { "en": "Wish Tree logo", "hi": "विश ट्री का लोगो" },
   "alt.wish": { "en": "The wish letter, with names hidden", "hi": "इच्छा-पत्र, नाम छिपाकर" },
   "alt.note": {
     "en": "The child's thank-you note, with names hidden",
