@@ -86,6 +86,15 @@ Typical ways to run a gift drive, based on general knowledge. [The business view
 - **Revenue ideas** (not built): a free tier for small NGOs, a paid tier for large drives, or company-sponsored drives.
 - **Risks:** AI mistakes, children's data law, fake NGOs, and giving that peaks in festival season. [The business view](docs/overview/business.md#risks) says how each is handled today.
 
+## Team
+
+|                                                                                                     | Name                          | GitHub                                               | LinkedIn                                                |
+| --------------------------------------------------------------------------------------------------- | ----------------------------- | ---------------------------------------------------- | ------------------------------------------------------- |
+| <img src="https://github.com/upayanmazumder.png?size=100" width="60" alt="Upayan's GitHub picture"> | Upayan Mazumder (team leader) | [@upayanmazumder](https://github.com/upayanmazumder) | [LinkedIn](https://www.linkedin.com/in/upayanmazumder/) |
+| <img src="https://github.com/Cheetos-gif.png?size=100" width="60" alt="Chitrita's GitHub picture">  | Chitrita Gahlot               | [@Cheetos-gif](https://github.com/Cheetos-gif)       | [LinkedIn](https://www.linkedin.com/in/chitritagahlot/) |
+| <img src="https://github.com/swayam5342.png?size=100" width="60" alt="Swayam's GitHub picture">     | Swayam                        | [@swayam5342](https://github.com/swayam5342)         | [LinkedIn](https://www.linkedin.com/in/swayam5342/)     |
+| <img src="https://github.com/RK-NerdyBirdy.png?size=100" width="60" alt="Maneet's GitHub picture">  | Maneet Gupta                  | [@RK-NerdyBirdy](https://github.com/RK-NerdyBirdy)   | [LinkedIn](https://www.linkedin.com/in/maneet-gupta/)   |
+
 ## Go deeper
 
 | If you want to know…                        | Read                                                   |
