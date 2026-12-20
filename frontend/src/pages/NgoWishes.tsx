@@ -87,7 +87,7 @@ export default function NgoWishes() {
                       {t('letters.uploadedOn', { date: formatDate(w.createdAt, i18n.language) })}
                     </span>
                   </div>
-                  <p className="line-clamp-2 font-wish text-2xl leading-snug">
+                  <p className="line-clamp-2 font-wish text-[22px] leading-[30px]">
                     {w.wishText || '…'}
                   </p>
                   <p className="text-sm text-ink-soft">{w.city}</p>

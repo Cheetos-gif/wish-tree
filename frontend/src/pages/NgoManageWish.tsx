@@ -1,3 +1,4 @@
+import { ArrowLeft, Camera } from '@phosphor-icons/react';
 import { useState } from 'react';
 import type { ChangeEvent } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -113,7 +114,7 @@ export default function NgoManageWish() {
   return (
     <section className="space-y-6">
       <Link to={`/ngo/wishes?status=${wish.status}`} className="btn-quiet -ml-3">
-        ← {t('review.backToList')}
+        <ArrowLeft size={20} weight="duotone" aria-hidden="true" /> {t('review.backToList')}
       </Link>
       <PageTitle title={title}>{title}</PageTitle>
 
@@ -125,7 +126,7 @@ export default function NgoManageWish() {
         />
         <div className="space-y-2">
           <StatusBadge status={wish.status} />
-          <p className="font-wish text-3xl leading-snug">{wish.wishText}</p>
+          <p className="font-wish text-[30px] font-bold leading-[38px]">{wish.wishText}</p>
           <p className="text-ink-soft">
             {[wish.city, wish.giftIdea, price].filter(Boolean).join(' · ')}
           </p>
@@ -193,7 +194,7 @@ export default function NgoManageWish() {
               className="sr-only"
             />
             <label htmlFor="note-photo" className="btn-secondary cursor-pointer">
-              <span aria-hidden="true">📷</span> {t('manage.noteChoose')}
+              <Camera size={20} weight="duotone" aria-hidden="true" /> {t('manage.noteChoose')}
             </label>
             {noteState === 'uploading' && (
               <progress

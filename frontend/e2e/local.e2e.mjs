@@ -231,16 +231,27 @@ describe('offline stack end to end', { concurrency: false }, () => {
     { timeout: 300_000 },
   );
 
-  test('the board shows the sample wishes with their pictures', { timeout: 120_000 }, async () => {
-    const page = await newPage();
-    await page.goto(WEB);
-    await page.getByText('Cricket bat (size 5)').waitFor();
-    await eventually('board pictures', () => imagesLoaded(page, 'main img'));
-    const sources = await page.$$eval('main img', (imgs) => imgs.map((img) => img.src));
-    assert.ok(sources.length >= 6, `only ${sources.length} pictures`);
-    for (const src of sources) assert.ok(src.startsWith(`${WEB}/cdn/wishes/`), src);
-    await page.context().close();
-  });
+  test(
+    'the board shows the sample wishes as postcards, and a wish shows its picture',
+    { timeout: 120_000 },
+    async () => {
+      const page = await newPage();
+      await page.goto(WEB);
+      await page.getByText('Cricket bat (size 5)').waitFor();
+      // The cards are text postcards; the letter picture is on the wish's own page.
+      const cards = await page.locator('main article').count();
+      assert.ok(cards >= 6, `only ${cards} wish cards`);
+      assert.equal(await page.locator('main article img').count(), 0, 'a picture on a card');
+
+      await page.locator('main article a').first().click();
+      await page.getByRole('heading', { level: 1 }).waitFor();
+      await eventually('wish picture', () => imagesLoaded(page, 'main img'));
+      const sources = await page.$$eval('main img', (imgs) => imgs.map((img) => img.src));
+      assert.ok(sources.length >= 1, 'no picture on the wish page');
+      for (const src of sources) assert.ok(src.startsWith(`${WEB}/cdn/wishes/`), src);
+      await page.context().close();
+    },
+  );
 
   test(
     'local sign-in, the bilingual notice and a claim in the browser',

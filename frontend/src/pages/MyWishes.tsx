@@ -43,7 +43,7 @@ export default function MyWishes() {
                   className="h-20 w-20 shrink-0 rounded-lg"
                 />
                 <div className="min-w-0 flex-1 space-y-1">
-                  <p className="font-wish text-2xl leading-snug">{w.wishText}</p>
+                  <p className="font-wish text-[22px] leading-[30px]">{w.wishText}</p>
                   <div className="flex flex-wrap items-center gap-2">
                     <StatusBadge status={w.status} />
                     <span className="text-sm text-ink-soft">

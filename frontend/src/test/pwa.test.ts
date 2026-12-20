@@ -49,8 +49,8 @@ describe('web app manifest and icons', () => {
       display: 'standalone',
       lang: 'en',
       // The page colour, so the splash screen and title bar match the app.
-      background_color: '#FBF4E8',
-      theme_color: '#FBF4E8',
+      background_color: '#F6EFE3',
+      theme_color: '#F6EFE3',
     });
     expect(manifest.short_name.length).toBeLessThanOrEqual(12);
     const png = manifest.icons.filter((i) => i.type === 'image/png');

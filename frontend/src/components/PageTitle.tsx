@@ -26,11 +26,7 @@ export default function PageTitle({ children, title }: { children: ReactNode; ti
   }, []);
 
   return (
-    <h1
-      ref={ref}
-      tabIndex={-1}
-      className="text-3xl font-bold leading-tight focus:outline-none sm:text-4xl"
-    >
+    <h1 ref={ref} tabIndex={-1} className="leading-tight focus:outline-none">
       {children}
     </h1>
   );

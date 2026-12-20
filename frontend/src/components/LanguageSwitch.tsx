@@ -7,7 +7,7 @@ export default function LanguageSwitch() {
     <div
       role="group"
       aria-label={t('nav.language')}
-      className="flex rounded-xl border border-ink/20"
+      className="flex rounded-xl border border-line bg-card"
     >
       {LANGUAGES.map(({ code, label }) => {
         const active = i18n.language === code;

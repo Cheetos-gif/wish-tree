@@ -1,9 +1,12 @@
+import { LockSimple } from '@phosphor-icons/react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
 import { useWishBoard, type BoardFilters } from '../api/hooks';
+import sparkles from '../assets/brand/sparkles.png';
 import { TextField } from '../components/Field';
+import Mascot from '../components/Mascot';
 import PageTitle from '../components/PageTitle';
 import { EmptyState, ErrorState, Loading } from '../components/States';
 import WishCard from '../components/WishCard';
@@ -46,16 +49,21 @@ export default function WishBoard() {
   };
 
   return (
-    <section className="space-y-6">
+    <section className="watermark space-y-6">
+      <Mascot className="-mx-5 -mt-6 sm:-mx-6 sm:-mt-8" />
       <div className="space-y-3">
-        <PageTitle title={t('board.title')}>{t('board.title')}</PageTitle>
-        <p className="max-w-prose text-lg">{t('board.intro')}</p>
-        <p className="text-ink-soft">🔒 {t('common.privacyNote')}</p>
+        <div className="max-w-[240px] sm:max-w-none">
+          <PageTitle title={t('board.title')}>{t('board.title')}</PageTitle>
+        </div>
+        <p className="max-w-prose">{t('board.intro')}</p>
+        <p className="flex items-center gap-1.5 text-[13px] font-semibold text-ink-soft">
+          <LockSimple size={16} weight="duotone" aria-hidden="true" /> {t('common.privacyNote')}
+        </p>
       </div>
 
       <form
         onSubmit={apply}
-        className="card space-y-4"
+        className="space-y-4 rounded-xl border border-dashed border-marigold bg-marigold-50 p-3"
         aria-label={t('board.filters')}
         role="search"
       >
@@ -74,8 +82,8 @@ export default function WishBoard() {
               {(Object.keys(PRICE_BANDS) as Band[]).map((b) => (
                 <label
                   key={b}
-                  className={`inline-flex min-h-tap cursor-pointer items-center rounded-full border-2 px-4 font-semibold has-[:focus-visible]:outline has-[:focus-visible]:outline-[3px] has-[:focus-visible]:outline-pine ${
-                    bandInput === b ? 'border-pine bg-pine text-white' : 'border-ink/20 bg-card'
+                  className={`inline-flex min-h-tap cursor-pointer items-center rounded-full border px-4 font-semibold has-[:focus-visible]:outline has-[:focus-visible]:outline-[3px] has-[:focus-visible]:outline-pine ${
+                    bandInput === b ? 'border-ink bg-ink text-paper' : 'border-line bg-card'
                   }`}
                 >
                   <input
@@ -103,6 +111,18 @@ export default function WishBoard() {
           )}
         </div>
       </form>
+
+      <div className="relative min-h-[120px] overflow-hidden rounded-xl bg-pine py-5 pl-24 pr-5 text-white">
+        <img
+          src={sparkles}
+          alt=""
+          width={228}
+          height={208}
+          className="absolute left-2 top-1 w-20"
+        />
+        <p className="font-heading text-lg font-semibold">{t('board.bannerTitle')}</p>
+        <p className="mt-1 text-sm text-pine-50">{t('board.bannerText')}</p>
+      </div>
 
       <section aria-labelledby="results-title" className="space-y-4">
         <h2 id="results-title" className="sr-only">

@@ -1,3 +1,4 @@
+import { ArrowLeft } from '@phosphor-icons/react';
 import { useTranslation } from 'react-i18next';
 import { Link, useParams } from 'react-router-dom';
 import { useMyWish } from '../api/hooks';
@@ -28,10 +29,10 @@ export default function StatusThankYou() {
   return (
     <section className="max-w-2xl space-y-6">
       <Link to="/my-wishes" className="btn-quiet -ml-3">
-        ← {t('nav.myWishes')}
+        <ArrowLeft size={20} weight="duotone" aria-hidden="true" /> {t('nav.myWishes')}
       </Link>
       <PageTitle title={title}>{title}</PageTitle>
-      <p className="font-wish text-3xl leading-snug">{wish.wishText}</p>
+      <p className="font-wish text-[30px] font-bold leading-[38px]">{wish.wishText}</p>
 
       <section className="card">
         <ProgressSteps

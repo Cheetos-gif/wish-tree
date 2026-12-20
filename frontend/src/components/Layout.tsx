@@ -17,8 +17,8 @@ import UpdateBanner from './UpdateBanner';
 import { Loading } from './States';
 
 const navClass = ({ isActive }: { isActive: boolean }) =>
-  `inline-flex min-h-tap items-center whitespace-nowrap rounded-xl px-3 font-semibold ${
-    isActive ? 'bg-pine-50 text-pine-800 underline underline-offset-4' : 'text-ink hover:bg-pine-50'
+  `inline-flex min-h-tap items-center whitespace-nowrap rounded-full border px-3 font-semibold ${
+    isActive ? 'border-line bg-card text-ink' : 'border-transparent text-ink-soft hover:bg-card'
   }`;
 
 /**
@@ -110,13 +110,12 @@ export default function Layout() {
         >
           {t('common.skipToContent')}
         </a>
-        <header className="border-b border-ink/10 bg-card">
-          <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-3 px-4 py-3 sm:px-6">
+        <header>
+          <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-3 px-5 py-2 sm:px-6">
             <Link
               to="/"
-              className="mr-auto inline-flex min-h-tap items-center gap-2 font-heading text-2xl font-bold text-pine"
+              className="mr-auto inline-flex min-h-tap min-w-tap items-center font-heading text-[15px] font-normal text-ink sm:text-lg"
             >
-              <span aria-hidden="true">🌳</span>
               {t('common.appName')}
             </Link>
             <LanguageSwitch />
@@ -125,13 +124,17 @@ export default function Layout() {
                 {t('nav.signOut')}
               </button>
             ) : (
-              <NavLink
-                to="/sign-in"
-                className={({ isActive }) =>
-                  isActive ? 'btn-quiet bg-pine-50 text-pine-800' : 'btn-quiet'
-                }
-              >
-                {t('nav.signIn')}
+              // A compact pill, about 32px tall, inside a 44px click area.
+              <NavLink to="/sign-in" className="group inline-flex min-h-tap items-center">
+                {({ isActive }) => (
+                  <span
+                    className={`rounded-xl px-3.5 py-1.5 text-sm font-medium text-white transition-colors ${
+                      isActive ? 'bg-berry-800' : 'bg-berry-700 group-hover:bg-berry-800'
+                    }`}
+                  >
+                    {t('nav.signIn')}
+                  </span>
+                )}
               </NavLink>
             )}
           </div>
@@ -180,6 +183,9 @@ export default function Layout() {
               )}
             </ul>
           </nav>
+          <div className="mx-auto max-w-5xl px-5 sm:px-6">
+            <div className="border-b border-line" />
+          </div>
           {__LOCAL_DEV__ && (
             <p className="border-t border-marigold-700/30 bg-marigold-50 px-4 py-2 text-center text-sm text-ink">
               {t('local.banner')}
@@ -191,13 +197,13 @@ export default function Layout() {
         <main
           id="main"
           tabIndex={-1}
-          className="mx-auto w-full max-w-5xl flex-1 px-4 py-6 sm:px-6 sm:py-8"
+          className="mx-auto w-full max-w-5xl flex-1 px-5 py-6 sm:px-6 sm:py-8"
         >
           <Suspense fallback={<Loading />}>
             <Outlet />
           </Suspense>
         </main>
-        <footer className="border-t border-ink/10 px-4 py-6 text-center text-sm text-ink-soft">
+        <footer className="border-t border-line px-5 py-6 text-center text-sm text-ink-soft">
           <p>{t('common.tagline')}</p>
           {session?.email && (
             <p className="mt-1">{t('nav.signedInAs', { email: session.email })}</p>

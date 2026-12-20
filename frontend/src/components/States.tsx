@@ -1,3 +1,4 @@
+import { Plant } from '@phosphor-icons/react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
@@ -60,9 +61,7 @@ export function EmptyState({
 }) {
   return (
     <div className="card flex flex-col items-start gap-3 text-left">
-      <span aria-hidden="true" className="text-4xl">
-        🌱
-      </span>
+      <Plant size={32} weight="duotone" aria-hidden="true" className="text-pine" />
       <h2 className="text-xl font-semibold">{title}</h2>
       {children && <p className="text-ink-soft">{children}</p>}
       {action}

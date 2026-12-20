@@ -1,8 +1,10 @@
+import { Confetti } from '@phosphor-icons/react';
 import type { ClaimResult } from '@wish-tree/shared';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { useMyWish } from '../api/hooks';
 import DropOffCard from '../components/DropOffCard';
+import Mascot from '../components/Mascot';
 import PageTitle from '../components/PageTitle';
 import { ErrorState, Loading, Notice } from '../components/States';
 
@@ -32,11 +34,15 @@ export default function ClaimConfirmation() {
 
   return (
     <section className="max-w-2xl space-y-6">
-      <div className="space-y-2">
-        <p aria-hidden="true" className="text-5xl">
-          🎉
-        </p>
-        <PageTitle title={title}>{title}</PageTitle>
+      {/* An airmail border: 6px of stripe round the card. */}
+      <div className="airmail rounded-2xl p-1.5">
+        <div className="overflow-hidden rounded-xl bg-card">
+          <Mascot />
+          <div className="space-y-2 px-5 pb-5 pt-3">
+            <Confetti size={40} weight="duotone" aria-hidden="true" className="text-marigold-700" />
+            <PageTitle title={title}>{title}</PageTitle>
+          </div>
+        </div>
       </div>
 
       {dropOff ? (

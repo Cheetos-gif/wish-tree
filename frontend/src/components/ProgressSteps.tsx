@@ -1,3 +1,4 @@
+import { Check } from '@phosphor-icons/react';
 import { useTranslation } from 'react-i18next';
 import { formatDate } from '../lib/format';
 
@@ -34,7 +35,7 @@ export default function ProgressSteps({ steps, label }: { steps: Step[]; label: 
                 done ? 'border-pine bg-pine text-white' : 'border-ink/30 bg-card text-ink-soft'
               }`}
             >
-              {done ? '✓' : i + 1}
+              {done ? <Check size={18} weight="bold" aria-hidden="true" /> : i + 1}
             </span>
             <div>
               <p className={`font-semibold ${done ? 'text-ink' : 'text-ink-soft'}`}>{s.label}</p>
